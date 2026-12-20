@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.0.4
-// @description  Fast filtering, live search, parallel page scanning, sorting, keyword highlighting, category switching and a modern light/dark UI for RLSBB
+// @version      2.1.0
+// @description  Fast filtering, live search, parallel page scanning, sorting, filter presets, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
 // @icon         data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff9b33'/%3E%3Cstop offset='1' stop-color='%23ff5a00'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ccircle cx='28' cy='28' r='12' fill='none' stroke='%23fff' stroke-width='6'/%3E%3Cpath d='M37 37l11 11' stroke='%23fff' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E
@@ -32,7 +32,7 @@
      and the result is cached, so filtering and live search never touch layout.
    - "Search" scans every page of the current listing with a small pool of parallel
      requests. Pages are inserted strictly in order and duplicates are dropped.
-   - Settings live in userscript storage, so they are shared by every RLSBB mirror
+   - Settings and filter presets live in userscript storage, so they are shared by every RLSBB mirror
      and stay in step across open tabs. Open them with the cog, the userscript
      manager's menu, or Alt + Shift + R. */
 (() => {
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.4';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.1.0';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -106,6 +106,9 @@
         expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg>',
         warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></svg>',
         download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
+        bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>',
+        trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+        plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
         reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
     };
 
@@ -982,6 +985,75 @@
         }
     }
 
+    // ---------- filter presets ----------
+    const loadPresets = () => {
+        const p = store.get('presets', {});
+        return p && typeof p === 'object' ? p : {};
+    };
+
+    function presetSummary(data) {
+        const bits = [];
+        if (data['f-dv']) bits.push('DV');
+        if (data['f-hdr']) bits.push('HDR');
+        if (data['f-res']) bits.push(data['f-res']);
+        if (parseFloat(data['f-rating']) > 0) bits.push(`★ ${data['f-rating']}+`);
+        if (data['f-minsize'] || data['f-maxsize']) bits.push(`${data['f-minsize'] || 0}–${data['f-maxsize'] || '∞'} GB`);
+        if (data['f-group']) bits.push(String(data['f-group']));
+        const sort = data['f-sort'];
+        if (sort && sort !== 'default') bits.push(SORTS.find(([v]) => v === sort)?.[1] || sort);
+        if (data['f-search']) bits.push(`“${data['f-search']}”`);
+        return bits.join(' · ') || 'No filters';
+    }
+
+    function renderPresets() {
+        const list = $('fsp-presets-list');
+        if (!list) return;
+        const presets = Object.entries(loadPresets());
+        list.innerHTML = presets.length
+            ? presets.map(([name, data]) => `
+                <div class="fsp-preset-row">
+                    <button type="button" role="menuitem" class="fsp-preset-apply" data-preset="${escapeHTML(name)}"><span>${escapeHTML(name)}</span><small>${escapeHTML(presetSummary(data))}</small></button>
+                    <button type="button" class="fsp-preset-del" data-del="${escapeHTML(name)}" title="Delete “${escapeHTML(name)}”" aria-label="Delete preset ${escapeHTML(name)}">${ICON.trash}</button>
+                </div>`).join('')
+            : '<div class="fsp-preset-empty">No presets yet. Set some filters, name them below and save.</div>';
+        const btn = $('fsp-presets-btn');
+        if (btn) btn.querySelector('b').textContent = presets.length ? String(presets.length) : '';
+    }
+
+    function applyPreset(name) {
+        const data = loadPresets()[name];
+        if (!data) return;
+        const before = collectFilterValues();
+        setFilterValues({ ...Object.fromEntries(FILTER_IDS.map(id => [id, id === 'f-sort' ? 'default' : ''])), ...data });
+        syncSearchClear();
+        applyFilters();
+        showToast(`Preset “${name}” applied.`, { tone: 'success', actions: [['Undo', () => { setFilterValues(before); syncSearchClear(); applyFilters(); }]] });
+    }
+
+    function savePreset(rawName) {
+        const name = rawName.replace(/\s+/g, ' ').trim().slice(0, 40);
+        if (!name) return false;
+        const presets = loadPresets();
+        const existed = name in presets;
+        presets[name] = collectFilterValues();
+        store.set('presets', presets);
+        renderPresets();
+        showToast(existed ? `Preset “${name}” updated.` : `Preset “${name}” saved.`, { tone: 'success' });
+        return true;
+    }
+
+    function deletePreset(name) {
+        const presets = loadPresets();
+        if (!(name in presets)) return;
+        const data = presets[name];
+        delete presets[name];
+        store.set('presets', presets);
+        renderPresets();
+        showToast(`Preset “${name}” deleted.`, {
+            actions: [['Undo', () => { store.set('presets', { ...loadPresets(), [name]: data }); renderPresets(); }]],
+        });
+    }
+
     // ---------- styles ----------
     function injectStyles() {
         if ($('rlsbb-search-plus-styles')) return;
@@ -1175,6 +1247,39 @@ html.fsp-anim #${BAR_ID} #fsp-support-btn:hover svg { animation: fsp-beat .8s ea
 #${BAR_ID} .fsp-pair span { color: var(--fsp-muted); }
 #${BAR_ID} #f-group { flex: 1 1 170px; max-width: 260px; }
 #${BAR_ID} #f-sort { width: 140px; }
+
+/* presets menu */
+#${BAR_ID} .fsp-presets { position: relative; }
+#${BAR_ID} .fsp-presets-btn { height: 34px; }
+#${BAR_ID} .fsp-presets-btn b {
+    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; display: inline-grid; place-items: center;
+    font-size: 10.5px; font-weight: 800; color: var(--fsp-a-text); background: var(--fsp-a-soft);
+}
+#${BAR_ID} .fsp-presets-btn b:empty { display: none; }
+#${BAR_ID} .fsp-presets-menu { left: 0; right: auto; width: 300px; max-width: calc(100vw - 32px); }
+#${BAR_ID} .fsp-preset-row { display: flex; gap: 2px; align-items: stretch; }
+#${BAR_ID} .fsp-preset-apply {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 10px; margin: 0;
+    border: 0; border-radius: 9px; background: transparent; color: var(--fsp-text); font: inherit; font-weight: 650; text-align: left; cursor: pointer;
+}
+#${BAR_ID} .fsp-preset-apply span, #${BAR_ID} .fsp-preset-apply small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#${BAR_ID} .fsp-preset-apply small { color: var(--fsp-muted); font-size: 11px; font-weight: 500; }
+#${BAR_ID} .fsp-preset-apply:hover, #${BAR_ID} .fsp-preset-apply:focus-visible { background: var(--fsp-a-soft); color: var(--fsp-a-text); outline: none; }
+#${BAR_ID} .fsp-preset-del {
+    width: 32px; padding: 0; margin: 0; border: 0; border-radius: 9px; background: transparent; color: var(--fsp-muted);
+    display: grid; place-items: center; cursor: pointer;
+}
+#${BAR_ID} .fsp-preset-del svg { width: 15px; height: 15px; }
+#${BAR_ID} .fsp-preset-del:hover, #${BAR_ID} .fsp-preset-del:focus-visible { color: var(--fsp-danger); background: color-mix(in srgb, var(--fsp-danger) 12%, transparent); }
+#${BAR_ID} .fsp-preset-empty { padding: 4px 10px 10px; color: var(--fsp-muted); font-size: 12px; }
+#${BAR_ID} .fsp-preset-save { display: flex; gap: 6px; margin: 6px 0 0; padding: 8px 2px 2px; border-top: 1px solid var(--fsp-edge); }
+#${BAR_ID} .fsp-preset-save input { flex: 1; min-width: 0; height: 32px; }
+#${BAR_ID} .fsp-preset-save button {
+    height: 32px; padding: 0 12px; margin: 0; border: 0; border-radius: 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    font: inherit; font-weight: 700; color: #fff; background: var(--fsp-a);
+}
+#${BAR_ID} .fsp-preset-save button svg { width: 13px; height: 13px; }
+#${BAR_ID} .fsp-preset-save button:hover { filter: brightness(1.08); }
 
 #${BAR_ID} .fsp-search { position: relative; flex: 1 1 320px; display: flex; align-items: center; min-width: 220px; border-radius: 10px; }
 #${BAR_ID} .fsp-search > svg { position: absolute; left: 11px; width: 15px; height: 15px; color: var(--fsp-muted); pointer-events: none; }
@@ -1454,6 +1559,17 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         <select id="f-sort" class="fsp-field" aria-label="Sort" title="Sort the loaded releases">
             ${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
         </select>
+        <div class="fsp-presets">
+            <button type="button" class="fsp-goto-btn fsp-presets-btn" id="fsp-presets-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="fsp-presets-menu" title="Save and load sets of filters">${ICON.bookmark}<span>Presets</span><b></b><i class="fsp-chev">${ICON.chevron}</i></button>
+            <div class="fsp-menu fsp-presets-menu" id="fsp-presets-menu" role="menu" aria-label="Filter presets" hidden>
+                <div class="fsp-menu-label">Filter presets</div>
+                <div id="fsp-presets-list"></div>
+                <form class="fsp-preset-save" id="fsp-preset-form" autocomplete="off">
+                    <input type="text" class="fsp-field" id="fsp-preset-name" maxlength="40" placeholder="Name, e.g. 4K HDR" aria-label="Preset name" spellcheck="false">
+                    <button type="submit" title="Save the current filters as a preset">${ICON.plus}Save</button>
+                </form>
+            </div>
+        </div>
     </div>
     <div class="fsp-row">
         <div class="fsp-search">
@@ -1529,7 +1645,9 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
                 actions: [['Settings', () => openPanel('settings')], ['Undo', () => setSetting('showTip', true)]],
             });
         });
-        bindGotoMenu(bar);
+        bindMenu(bar, 'fsp-goto-btn', 'fsp-goto-menu', 'a');
+        const presets = bindMenu(bar, 'fsp-presets-btn', 'fsp-presets-menu', '.fsp-preset-apply, .fsp-preset-del, #fsp-preset-name, .fsp-preset-save button');
+        bindPresets(bar, presets);
         bar.querySelector('#fsp-search-clear').addEventListener('click', () => {
             search.value = '';
             syncSearchClear();
@@ -1558,30 +1676,63 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
 
     }
 
-    function bindGotoMenu(bar) {
-        const btn = bar.querySelector('#fsp-goto-btn');
-        const menu = bar.querySelector('#fsp-goto-menu');
-        const links = () => [...menu.querySelectorAll('a')];
+    // A small popup menu: opens from its button, arrow keys move between `itemSel`, Esc / outside click closes it.
+    function bindMenu(bar, btnId, menuId, itemSel) {
+        const btn = bar.querySelector(`#${btnId}`);
+        const menu = bar.querySelector(`#${menuId}`);
+        const items = () => [...menu.querySelectorAll(itemSel)].filter(el => el.offsetParent !== null);
         const setOpen = (open, focusFirst = false) => {
             menu.hidden = !open;
             btn.setAttribute('aria-expanded', String(open));
-            if (open && focusFirst) (menu.querySelector('[aria-current]') || links()[0])?.focus();
+            if (open) {
+                if (menuId === 'fsp-presets-menu') {
+                    renderPresets();
+                    // It opens to the right of its button; flip it when that would run off the screen.
+                    menu.style.removeProperty('left');
+                    menu.style.removeProperty('right');
+                    if (menu.getBoundingClientRect().right > document.documentElement.clientWidth - 8) {
+                        menu.style.left = 'auto';
+                        menu.style.right = '0';
+                    }
+                }
+                if (focusFirst) (menu.querySelector('[aria-current]') || items()[0])?.focus();
+            }
         };
         btn.addEventListener('click', () => setOpen(menu.hidden, false));
         btn.addEventListener('keydown', e => {
             if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true, true); }
+            else if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
         });
         menu.addEventListener('keydown', e => {
-            const list = links();
+            const list = items();
             const i = list.indexOf(document.activeElement);
-            if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+            const typing = document.activeElement?.tagName === 'INPUT';
+            if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length]?.focus(); }
+            else if (e.key === 'ArrowUp' && !typing) { e.preventDefault(); list[(i - 1 + list.length) % list.length]?.focus(); }
             else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.focus(); }
-            else if (e.key === 'Tab') setOpen(false);
+            else if (e.key === 'Tab' && !typing && !e.shiftKey && i === list.length - 1) setOpen(false);
         });
         document.addEventListener('pointerdown', e => {
             if (!menu.hidden && !e.composedPath().includes(menu.parentElement)) setOpen(false);
         }, true);
+        return { setOpen, btn, menu };
+    }
+
+    function bindPresets(bar, { setOpen }) {
+        const form = bar.querySelector('#fsp-preset-form');
+        const input = bar.querySelector('#fsp-preset-name');
+        form.addEventListener('submit', e => {
+            e.preventDefault();
+            if (!input.value.trim()) { input.focus(); return; }
+            if (savePreset(input.value)) input.value = '';
+        });
+        bar.querySelector('#fsp-presets-list').addEventListener('click', e => {
+            const t = e.target instanceof Element ? e.target : null;
+            const del = t?.closest('[data-del]');
+            if (del) { deletePreset(del.dataset.del); return; }
+            const apply = t?.closest('[data-preset]');
+            if (apply) { setOpen(false); applyPreset(apply.dataset.preset); }
+        });
     }
 
     // ---------- toast (page level, top centre) ----------
@@ -1760,6 +1911,7 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         for (const item of getItems()) state.seen.add(getMeta(item).key);
         restoreFilters();
         syncSearchClear();
+        renderPresets();
         renderPagination();
         applyFilters({ save: false });
 
@@ -2261,6 +2413,7 @@ kbd {
                 applySettings();
                 if (panel.host?.isConnected) renderPanel();
             });
+            GM_addValueChangeListener('presets', (_name, _old, _new, remote) => { if (remote) renderPresets(); });
         }
 
         if (typeof GM_registerMenuCommand === 'function') {

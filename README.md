@@ -18,6 +18,7 @@ Built for people who want to find releases faster without fighting the default l
 - 🔎 **Instant live filtering**: type and the loaded releases filter immediately, even with hundreds of results
 - 🎛️ **Filters**: Dolby Vision, HDR, resolution, minimum rating, size range and release group
 - ↕️ **Sorting**: highest rated, largest, smallest or title A–Z
+- 🔖 **Filter presets**: save your favourite filter combinations and apply them in one click
 - 🎨 **Light / dark / auto themes** with 8 accent colours, or any colour you pick
 - ⚙️ **Settings panel**, a 🧭 **Go to** menu, and a bar that **minimises to a floating, draggable logo**
 - 🔔 **Notifications** when a search finishes, stops or fails, with handy actions like **Undo** and **Try again**
@@ -53,6 +54,9 @@ Matching ignores case and accents.
 - **Release group**, with a count beside each group that updates with your other filters
 - **Sort:** site order, highest rated, largest first, smallest first, title A–Z
 - A **live count** in the header ("12 of 240") and a friendly **empty state** with a one-click **Clear filters**
+
+### 🔖 Filter Presets
+Open **Presets** at the end of the filter row, give your current filters a name and press **Save**. Each preset shows a short summary (for example `HDR · 2160p · Largest first`). Click one to apply it, or delete it, with **Undo** for both if you change your mind. Presets are shared between all RLSBB domains and stay in step across open tabs.
 
 ### 📥 Download Links
 Download links in each post (**RAPiDGATOR**, **NiTROFLARE**, **UPLOADY** and **Torrent** by default) become accent pills with a download symbol on the left.
@@ -141,9 +145,9 @@ Works in current versions of Chrome, Edge, Brave, Opera, Firefox (121+) and Libr
 ### Permissions
 | Permission | Why |
 | --- | --- |
-| `GM_getValue` / `GM_setValue` | Save your settings and filters (shared between all RLSBB domains) |
+| `GM_getValue` / `GM_setValue` | Save your settings, filters and presets (shared between all RLSBB domains) |
 | `GM_registerMenuCommand` | Adds **Settings** and **Support** to your userscript manager's menu |
-| `GM_addValueChangeListener` | Keeps settings in step across open tabs |
+| `GM_addValueChangeListener` | Keeps settings and presets in step across open tabs |
 
 Upgrading from v1? Your saved filters carry over automatically.
 
@@ -151,7 +155,7 @@ Upgrading from v1? Your saved filters carry over automatically.
 
 1. Search on the main site first, or open a category with **Go to**.
 2. Type in the search box to filter the loaded releases instantly.
-3. Narrow down with DV / HDR, resolution, rating, size or group, and pick a sort order.
+3. Narrow down with DV / HDR, resolution, rating, size or group, and pick a sort order. Save combinations you use often as a **preset**.
 4. Press **Search** (or <kbd>Enter</kbd>) to scan every page of the listing. Press **Stop** to end early.
 5. Press **Clear** to reset all filters.
 6. Click ⚙️ for settings, ❤️ to support development, or ⌃ to minimise the bar to a floating logo you can drag anywhere.
