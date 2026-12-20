@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.2.0
+// @version      2.2.1
 // @description  Fast filtering, live search, parallel page scanning, sorting, filter presets, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.2.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.2.1';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -1388,7 +1388,7 @@ html.fsp-glow #${BAR_ID}.fsp-stuck { box-shadow: 0 16px 44px rgba(0,0,0,.45), 0 
 html.fsp-notools .fsp-cardbar { display: none !important; }
 
 /* host colour ring around the copy symbol */
-.fsp-kw[data-fsp-host] .fsp-dl { box-shadow: 0 0 0 2px color-mix(in srgb, var(--fsp-host, var(--fsp-a)) 85%, transparent); }
+.fsp-kw[data-fsp-host] .fsp-dl { box-shadow: inset 0 0 0 2px var(--fsp-host); } /* solid, on the inside edge: no accent showing around it */
 
 /* presets menu */
 #${BAR_ID} .fsp-presets { position: relative; }
@@ -1584,6 +1584,10 @@ html.fsp-anim .fsp-fab:not([hidden]) { animation: fsp-pop .22s ease-out both; }
 @keyframes fsp-pop { from { opacity: 0; transform: scale(.85); } }
 .fsp-fab:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(0,0,0,.4), 0 0 0 5px color-mix(in srgb, var(--fsp-a) 18%, transparent); }
 .fsp-fab:focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 3px; }
+/* RLSBB's theme paints every hovered / focused / pressed button cyan (and nudges it down): keep the logo dark. */
+button.fsp-fab, button.fsp-fab:hover, button.fsp-fab:focus, button.fsp-fab:active { background: var(--fsp-bg); bottom: auto; }
+button.fsp-fab:focus:not(:focus-visible) { outline: none; }
+button.fsp-fab:focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 3px; }
 .fsp-fab.fsp-dragging { cursor: grabbing; transform: scale(1.06); transition: none; }
 .fsp-fab-logo {
     width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; color: #fff;
