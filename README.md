@@ -2,7 +2,7 @@
 
 [![RLSBB_Search+.png](https://i.postimg.cc/2y6c0xvP/RLSBB_Search+.png)](https://postimg.cc/ygMydcLP)
 
-A userscript that upgrades the RLSBB browsing experience with smarter filtering, category switching, custom search behavior, and a bright neon-orange UI.
+A userscript that upgrades RLSBB with instant filtering, fast parallel page scanning, smart search, sorting and a modern light / dark interface.
 
 Built for people who want to find releases faster without fighting the default layout.
 
@@ -14,48 +14,86 @@ Built for people who want to find releases faster without fighting the default l
 
 ## Highlights ✨
 
-- **Modern light / dark UI** with 8 accent colours (or pick your own), animations and glow you can switch off, and a compact layout
-- **Settings panel**: open it with the ⚙️ cog in the top right, the Tampermonkey / Violentmonkey menu, or <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd>
-- **Fast parallel page scanning**: **Search** loads every page of the listing in parallel (1–6 requests at a time), in order, with duplicates removed
-- **Instant live filtering**: each release is read once and cached, so typing and filtering stay quick even with hundreds of results
-- **Smart search**: plain words match loosely (dots, dashes and spaces are ignored), `"quotes"` match an exact phrase, `-word` hides releases
-- **Filters**: Dolby Vision, HDR (HDR10 / HDR10+ / HLG), resolution, minimum rating, min / max size, and release group (with counts)
-- **Sorting**: site order, highest rated, largest, smallest, title A–Z
-- **Host keyword highlighting**: `Rapidgator`, `Nitroflare` and `Torrent` by default, and you can edit the list
-- **Live result count**, an empty-state message with a one-click reset, and a progress bar while scanning
-- **Optional "open releases in a new tab"**, so your scanned results stay put
-- **Movies / TV Shows / Home category switcher**, plus custom pagination styling
-- **Keyboard shortcuts**: <kbd>/</kbd> jumps to the search box, <kbd>Enter</kbd> scans, <kbd>Esc</kbd> clears the search
-- **Settings sync** across every RLSBB mirror and every open tab
+- ⚡ **Fast parallel scanning**: **Search** loads every page of a listing several at a time, in order, with duplicates removed
+- 🔎 **Instant live filtering**: type and the loaded releases filter immediately, even with hundreds of results
+- 🎛️ **Filters**: Dolby Vision, HDR, resolution, minimum rating, size range and release group
+- ↕️ **Sorting**: highest rated, largest, smallest or title A–Z
+- 🎨 **Light / dark / auto themes** with 8 accent colours, or any colour you pick
+- ⚙️ **Settings panel**, a 🧭 **Go to** menu, and a bar that **collapses down to its logo**
+- 🔗 **Host word highlighting** (Rapidgator, Nitroflare, Torrent, or your own list)
+- ⌨️ **Keyboard shortcuts**, and **settings shared** across every RLSBB mirror and open tab
 
 ---
 
+## Features 🧩
+
+### 🔎 Search & Scanning
+- **Live filtering:** typing in the search box filters the releases already on the page straight away.
+- **Search button / Enter:** scans **every page** of the current listing. Pages load in parallel (3 at a time by default, adjustable from 1 to 6) and are added in order. Duplicates are skipped, and the scan stops at the last page.
+- **Progress bar and status** show how many pages and releases have been scanned. **Stop** ends a scan at any time.
+- **Scan limit:** optionally cap how many pages a scan covers.
+
+### 🔤 Smart Search
+| You type | It finds |
+| --- | --- |
+| `spider man 2160p` | Words in that order, ignoring dots, dashes and spaces (finds `Spider-Man.2160p`) |
+| `"web-dl"` | An exact phrase that must also appear |
+| `-cam` | Hides releases containing that word |
+
+Matching ignores case and accents.
+
+### 🎛️ Filters
+- **Dolby Vision** and **HDR** (HDR, HDR10, HDR10+, HLG) toggle chips
+- **Resolution:** 2160p / 4K, 1440p, 1080p, 720p, 576p, 480p, 360p. Releases listing several resolutions match each of them.
+- **Minimum IMDb rating**
+- **Min / max size** in GB
+- **Release group**, with a count beside each group that updates with your other filters
+- **Sort:** site order, highest rated, largest first, smallest first, title A–Z
+- A **live count** in the header ("12 of 240") and a friendly **empty state** with a one-click **Clear filters**
+
+### 🧭 Go To Menu
+A quick-jump menu in the top right takes you to **Home**, **Movies** or **TV Shows**, with the page you're on marked *You're here*. The entries are real links, so middle-click opens them in a new tab.
+
+### 🪄 Collapse to Logo
+The ⌃ button shrinks the whole bar down to just its logo, and the site's own pagination comes back. A small dot on the logo shows when filters are hiding releases. Click the logo to bring the bar back.
+
 ### ⚙️ Settings
+Open settings with the ⚙️ cog in the top right, from your userscript manager's menu (Tampermonkey / Violentmonkey), or with <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd>. Changes apply instantly and save automatically. The current version is shown as a pill in the header.
 
 | Section | Options |
 | --- | --- |
-| Appearance | Theme (Auto / Dark / Light), accent colour, animations, glow effects, compact layout |
-| Behaviour | Remember filters, open releases in a new tab, tip banner, hide unrated releases, hide releases with no size |
-| Page scanning | Pages to scan (0 = every page), parallel requests (1–6) |
-| Highlighting | Turn it on or off, and edit the words to highlight |
+| **Appearance** | Theme (Auto / Dark / Light) · Accent colour (8 presets or custom) · Animations · Glow effects · Compact layout |
+| **Behaviour** | Remember filters · Open releases in a new tab · Show the tip banner · Hide unrated releases · Hide releases with no size |
+| **Page scanning** | Pages to scan (0 = every page) · Parallel requests (1–6) |
+| **Highlighting** | Highlight host words on / off · Edit the list of words |
+| **Reset** | Restore all defaults |
 
-The ❤️ heart next to the cog opens the support panel. The version is shown in both panels.
+Settings are shared by every RLSBB mirror and stay in step across open tabs. Your system's reduced-motion setting is respected.
 
-### 🔤 Smart Text Matching
+### ❤️ Support Panel
+The heart next to the cog opens the support panel, with Buy Me a Coffee, Star on GitHub and Report an Issue buttons.
 
-- Case-insensitive matching with accent normalisation
-- Dots, dashes, spaces and other separators are ignored: `spider man` finds `Spider-Man`
-- `"exact phrase"` and `-exclude` operators
+### 💡 Tip Banner
+A short tip explains the recommended workflow. Close it with the × and a notice tells you it can be turned back on in **Settings → Behaviour** (with an **Undo** button).
 
-### 📕 Custom Pagination
-- Native pagination is hidden
-- A cleaner custom pagination with arrow buttons for previous and next
+### ⌨️ Keyboard Shortcuts
+| Key | Action |
+| --- | --- |
+| <kbd>/</kbd> | Jump to the search box |
+| <kbd>Enter</kbd> | Scan every page of the listing |
+| <kbd>Esc</kbd> | Clear the search box, or close a panel / menu |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> | Open or close settings |
+
+### 🚀 Performance
+- Each release is read once and cached, so filtering never makes the browser re-lay-out the page.
+- Cover images on scanned pages load lazily, so dozens of pages don't download every image at once.
+- Saving filters and rebuilding the group list only happen when something actually changed.
 
 ---
 
 ## Supported Domains 🌍
 
-Works across these domains:
+Works on these domains and their subdomains (including `search.`):
 
 - `rlsbb.ru`
 - `rlsbb.to`
@@ -63,58 +101,9 @@ Works across these domains:
 - `rlsbb.cc`
 - `rlsbb.in`
 
+## Browser Support 🧭
 
-## Why Use It 🚀
-
-RLSBB Search+ adds a cleaner, faster, and more practical way to browse releases.
-
-Instead of relying only on the default site flow, you get a focused interface for filtering, narrowing results, and moving between key categories quickly.
-
-## Features 🧩
-
-### Category Switching
-Quickly jump between:
-
-- **Movies**
-- **TV Shows**
-
-The selector automatically detects if you are already on one of those category pages. If you are on the main domain or another page, it shows **Select Category** and redirects once you choose one.
-
-### Better Filtering
-Narrow results using:
-
-- Dolby Vision
-- HDR
-- Resolution
-- Minimum rating
-- Minimum size
-- Maximum size
-- Release group
-- Custom text search
-
-This makes large result pages much easier to work with.
-
-### Smarter Search Flow
-The homepage notice encourages a simple workflow:
-
-1. Search on the main site first
-2. Use this script to narrow down your results
-3. Scan more pages only when needed
-
-### Cleaner Pagination
-Pagination is easier to use with:
-
-- Styled page buttons
-- Arrow symbols for previous and next
-- Better visual consistency with the orange theme
-
-### Visual Polish
-The UI is improved without overdoing it:
-
-- Neon orange accents
-- Rounded buttons and panels
-- Clearer spacing
-- Highlighted keywords for important link terms
+Works in current versions of Chrome, Edge, Brave, Opera, Firefox (121+) and LibreWolf with **Tampermonkey** or **Violentmonkey**.
 
 ---
 
@@ -131,16 +120,24 @@ The UI is improved without overdoing it:
 
 4. Confirm the install, then open any supported RLSBB domain and start using it.
 
+### Permissions
+| Permission | Why |
+| --- | --- |
+| `GM_getValue` / `GM_setValue` | Save your settings and filters (shared across mirrors) |
+| `GM_registerMenuCommand` | Adds **Settings** and **Support** to your userscript manager's menu |
+| `GM_addValueChangeListener` | Keeps settings in step across open tabs |
+
+Upgrading from v1? Your saved filters carry over automatically.
+
 ## Usage 📌
 
-- Use the category selector to switch between Home, Movies and TV Shows
-- Type in the search box to filter the loaded releases instantly
-- Apply filters like resolution, HDR, DV, size, rating or group, and pick a sort order
-- Press **Search** (or <kbd>Enter</kbd>) to scan every page of the listing
-- Press **Stop** to stop scanning
-- Press **Clear** to reset all filters
-- Click the ⚙️ cog for settings, or the ❤️ heart to support development
-  
+1. Search on the main site first, or open a category with **Go to**.
+2. Type in the search box to filter the loaded releases instantly.
+3. Narrow down with DV / HDR, resolution, rating, size or group, and pick a sort order.
+4. Press **Search** (or <kbd>Enter</kbd>) to scan every page of the listing. Press **Stop** to end early.
+5. Press **Clear** to reset all filters.
+6. Click ⚙️ for settings, ❤️ to support development, or ⌃ to collapse the bar to its logo.
+
 ---
 
 <p align="center">

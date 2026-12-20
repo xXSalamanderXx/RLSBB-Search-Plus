@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.0.0
+// @version      2.0.1
 // @description  Fast filtering, live search, parallel page scanning, sorting, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.1';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -72,7 +72,7 @@
     const FILTER_IDS = ['f-dv', 'f-hdr', 'f-res', 'f-rating', 'f-minsize', 'f-maxsize', 'f-group', 'f-sort', 'f-search'];
     const RESOLUTIONS = ['2160p', '1440p', '1080p', '720p', '576p', '480p', '360p'];
     const SORTS = [['default', 'Site order'], ['rating', 'Highest rated'], ['size-desc', 'Largest first'], ['size-asc', 'Smallest first'], ['title', 'Title A–Z']];
-    const CATEGORIES = [['Home', ''], ['Movies', 'category/movies/'], ['TV Shows', 'category/tv-shows/']];
+    const CATEGORIES = [['Home', '', 'home'], ['Movies', 'category/movies/', 'film'], ['TV Shows', 'category/tv-shows/', 'tv']];
 
     const POST_SEL = 'article.post, article.hentry, article[id^="post-"], .post[id^="post-"], .post.hentry';
     const TITLE_SEL = 'h1 a, h2 a, h3 a, .entry-title a, .post-title a, .title a';
@@ -90,6 +90,12 @@
         info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
         star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m12 2.8 2.8 5.7 6.3.9-4.5 4.4 1 6.3L12 17.1l-5.6 3 1-6.3L2.9 9.4l6.3-.9z"/></svg>',
         bug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="7" width="10" height="13" rx="5"/><path d="M9 7a3 3 0 0 1 6 0M3 13h4M17 13h4M4 7l3 2M20 7l-3 2M4 19l3-2M20 19l-3-2"/></svg>',
+        compass: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+        home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/></svg>',
+        film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
+        tv: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="m8 2 4 4 4-4"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+        collapse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>',
         reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
     };
 
@@ -524,6 +530,7 @@
             count.textContent = !total ? '' : visible === total ? plural(total, 'release') : `${visible.toLocaleString()} of ${total.toLocaleString()}`;
             count.classList.toggle('fsp-filtered', visible !== total);
         }
+        state.bar?.classList.toggle('fsp-has-filter', visible !== total);
         const ss = $('f-search-status');
         if (ss) {
             ss.textContent = f.search
@@ -878,6 +885,7 @@ html[data-fsp-theme] {
     --fsp-text: #f3f4f6; --fsp-muted: #8f98a6; --fsp-danger: #f87171; --fsp-warn: #f5a524; --fsp-ok: #4ade80;
     --fsp-shadow: 0 10px 30px rgba(0,0,0,.35);
     --fsp-a-text: var(--fsp-a-hi);
+    --fsp-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f98a6' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 html[data-fsp-theme="light"] {
     --fsp-bg: #ffffff; --fsp-panel: #f5f6f8; --fsp-field: #ffffff; --fsp-field-hover: #f3f4f6;
@@ -885,6 +893,7 @@ html[data-fsp-theme="light"] {
     --fsp-text: #111827; --fsp-muted: #5f6877; --fsp-danger: #dc2626; --fsp-warn: #b45309; --fsp-ok: #15803d;
     --fsp-shadow: 0 8px 26px rgba(15,23,42,.10);
     --fsp-a-text: color-mix(in srgb, var(--fsp-a) 80%, #000);
+    --fsp-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6877' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 #${BAR_ID} {
@@ -916,11 +925,60 @@ html.fsp-anim #${BAR_ID} { animation: fsp-rise .35s ease-out both; }
 #${BAR_ID} .fsp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 #${BAR_ID} .fsp-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 #${BAR_ID} .fsp-logo {
-    width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff;
+    position: relative; width: 34px; height: 34px; padding: 0; margin: 0; border: 0; cursor: pointer; flex: none;
+    border-radius: 10px; display: grid; place-items: center; color: #fff; transition: transform .15s, box-shadow .15s;
     background: linear-gradient(135deg, var(--fsp-a-hi), var(--fsp-a));
     box-shadow: 0 4px 14px color-mix(in srgb, var(--fsp-a) 35%, transparent);
 }
 #${BAR_ID} .fsp-logo svg { width: 18px; height: 18px; }
+#${BAR_ID} .fsp-logo:hover { transform: scale(1.06); box-shadow: 0 6px 18px color-mix(in srgb, var(--fsp-a) 50%, transparent); }
+#${BAR_ID} .fsp-logo:active { transform: scale(.95); }
+#${BAR_ID}.fsp-has-filter .fsp-logo::after {
+    content: ""; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--fsp-text); border: 2px solid var(--fsp-bg); opacity: 0; transition: opacity .15s;
+}
+#${BAR_ID}.fsp-collapsed.fsp-has-filter .fsp-logo::after { opacity: 1; }
+
+/* collapsed: just the logo */
+#${BAR_ID}.fsp-collapsed { width: fit-content; padding: 6px; border-radius: 14px; margin-bottom: 14px; }
+#${BAR_ID}.fsp-collapsed :is(.fsp-title, .fsp-count, .fsp-head-actions, .fsp-body, #f-custom-pagination) { display: none !important; }
+#${BAR_ID}.fsp-collapsed .fsp-logo { width: 40px; height: 40px; border-radius: 11px; }
+#${BAR_ID}.fsp-collapsed .fsp-logo svg { width: 20px; height: 20px; }
+html.fsp-anim #${BAR_ID}.fsp-collapsed { animation: fsp-pop .22s ease-out both; }
+@keyframes fsp-pop { from { opacity: 0; transform: scale(.9); } }
+
+/* Go to menu */
+#${BAR_ID} .fsp-goto { position: relative; }
+#${BAR_ID} .fsp-goto-btn {
+    height: 34px; padding: 0 10px 0 11px; margin: 0; display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+    border-radius: 10px; border: 1px solid var(--fsp-edge); background: var(--fsp-field); color: var(--fsp-text);
+    font: inherit; font-size: 13px; font-weight: 650; transition: border-color .15s, background .15s;
+}
+#${BAR_ID} .fsp-goto-btn > svg { width: 15px; height: 15px; color: var(--fsp-a-text); }
+#${BAR_ID} .fsp-goto-btn .fsp-chev { display: grid; margin-left: 4px; color: var(--fsp-muted); }
+#${BAR_ID} .fsp-goto-btn .fsp-chev svg { width: 14px; height: 14px; transition: transform .2s; }
+#${BAR_ID} .fsp-goto-btn:hover, #${BAR_ID} .fsp-goto-btn[aria-expanded="true"] { border-color: var(--fsp-a-edge); background: var(--fsp-field-hover); }
+#${BAR_ID} .fsp-goto-btn[aria-expanded="true"] .fsp-chev svg { transform: rotate(180deg); }
+#${BAR_ID} .fsp-menu {
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 1000; min-width: 210px; padding: 6px;
+    border-radius: 14px; border: 1px solid var(--fsp-edge-strong); background: var(--fsp-bg);
+    box-shadow: 0 18px 40px rgba(0,0,0,.35);
+}
+html.fsp-anim #${BAR_ID} .fsp-menu:not([hidden]) { animation: fsp-rise .16s ease-out both; }
+#${BAR_ID} .fsp-menu-label { padding: 4px 10px 6px; font-size: 10.5px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; color: var(--fsp-muted); }
+#${BAR_ID} .fsp-menu a {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; outline: none;
+    color: var(--fsp-text); text-decoration: none; font-weight: 600; font-size: 13px;
+}
+#${BAR_ID} .fsp-menu a > svg { width: 16px; height: 16px; color: var(--fsp-muted); }
+#${BAR_ID} .fsp-menu a span { flex: 1; }
+#${BAR_ID} .fsp-menu a:hover, #${BAR_ID} .fsp-menu a:focus-visible { background: var(--fsp-a-soft); color: var(--fsp-a-text); }
+#${BAR_ID} .fsp-menu a:hover > svg, #${BAR_ID} .fsp-menu a:focus-visible > svg { color: var(--fsp-a-text); }
+#${BAR_ID} .fsp-menu em {
+    display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: 10.5px; font-weight: 700;
+    color: var(--fsp-a-text); padding: 2px 7px 2px 5px; border-radius: 999px; background: var(--fsp-a-soft);
+}
+#${BAR_ID} .fsp-menu em svg { width: 11px; height: 11px; }
 #${BAR_ID} .fsp-title {
     font-size: 22px; font-weight: 850; letter-spacing: .2px; white-space: nowrap;
     background: linear-gradient(90deg, var(--fsp-a), var(--fsp-a-hi), color-mix(in srgb, var(--fsp-a) 45%, #ffd166), var(--fsp-a-hi), var(--fsp-a));
@@ -948,7 +1006,7 @@ html.fsp-anim #${BAR_ID} #fsp-settings-btn:hover svg { transform: rotate(75deg);
 #${BAR_ID} #fsp-support-btn { color: #ff4d6d; }
 #${BAR_ID} #fsp-support-btn:hover { border-color: rgba(255,77,109,.5); background: rgba(255,77,109,.1); }
 html.fsp-anim #${BAR_ID} #fsp-support-btn:hover svg { animation: fsp-beat .8s ease-in-out; }
-#${BAR_ID} #fsp-collapse[aria-expanded="false"] svg { transform: rotate(-90deg); }
+
 
 /* fields */
 #${BAR_ID} .fsp-field, #${BAR_ID} .fsp-search input {
@@ -956,7 +1014,12 @@ html.fsp-anim #${BAR_ID} #fsp-support-btn:hover svg { animation: fsp-beat .8s ea
     background: var(--fsp-field); color: var(--fsp-text); font: inherit; font-size: 13px; outline: none; box-shadow: none;
     transition: border-color .15s, box-shadow .15s, background .15s; min-width: 0;
 }
-#${BAR_ID} select.fsp-field { cursor: pointer; padding-right: 8px; }
+#${BAR_ID} select.fsp-field {
+    cursor: pointer; padding-right: 32px; -webkit-appearance: none; -moz-appearance: none; appearance: none;
+    background-image: var(--fsp-chev); background-repeat: no-repeat; background-position: right 11px center; background-size: 14px 14px;
+    text-overflow: ellipsis;
+}
+#${BAR_ID} select.fsp-field::-ms-expand { display: none; }
 #${BAR_ID} .fsp-field:hover { border-color: var(--fsp-edge-strong); }
 #${BAR_ID} .fsp-field:focus, #${BAR_ID} .fsp-search:focus-within {
     border-color: var(--fsp-a); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fsp-a) 22%, transparent);
@@ -965,13 +1028,11 @@ html.fsp-anim #${BAR_ID} #fsp-support-btn:hover svg { animation: fsp-beat .8s ea
 #${BAR_ID} input[type=number] { -moz-appearance: textfield; }
 #${BAR_ID} input[type=number]::-webkit-inner-spin-button, #${BAR_ID} input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 #${BAR_ID} option { background: var(--fsp-field); color: var(--fsp-text); }
-#${BAR_ID} .fsp-cat { width: 150px; font-weight: 600; }
 #${BAR_ID} :focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 2px; }
 #${BAR_ID} .fsp-field:focus-visible, #${BAR_ID} .fsp-search input:focus-visible { outline: none; }
 
 /* body */
 #${BAR_ID} .fsp-body { margin-top: 14px; }
-#${BAR_ID}.fsp-collapsed .fsp-body { display: none; }
 #${BAR_ID} .fsp-tip {
     display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; padding: 10px 10px 10px 12px;
     border-radius: 12px; background: var(--fsp-a-soft); border: 1px solid var(--fsp-a-edge); font-size: 12.5px; color: var(--fsp-text);
@@ -1010,14 +1071,25 @@ html.fsp-anim #${BAR_ID} #fsp-support-btn:hover svg { animation: fsp-beat .8s ea
 
 #${BAR_ID} .fsp-search { position: relative; flex: 1 1 320px; display: flex; align-items: center; min-width: 220px; border-radius: 10px; }
 #${BAR_ID} .fsp-search > svg { position: absolute; left: 11px; width: 15px; height: 15px; color: var(--fsp-muted); pointer-events: none; }
-#${BAR_ID} .fsp-search input { width: 100%; height: 38px; padding: 0 64px 0 34px; font-size: 14px; }
+#${BAR_ID} .fsp-search input { width: 100%; height: 38px; padding: 0 64px 0 36px; font-size: 14px; }
 #${BAR_ID} .fsp-search input:focus { border-color: var(--fsp-a); }
 #${BAR_ID} .fsp-search-end { position: absolute; right: 7px; display: flex; align-items: center; gap: 4px; }
 #${BAR_ID} kbd, .fsp-empty kbd {
     font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 6px; border-radius: 6px;
     border: 1px solid var(--fsp-edge-strong); background: var(--fsp-panel); color: var(--fsp-muted);
 }
-#${BAR_ID} .fsp-search:focus-within kbd { display: none; }
+#${BAR_ID} .fsp-search:focus-within .fsp-search-end kbd { display: none; }
+#${BAR_ID} .fsp-hintpop {
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; display: none; flex-wrap: wrap; gap: 6px 14px;
+    padding: 8px 12px; border-radius: 10px; border: 1px solid var(--fsp-edge-strong); background: var(--fsp-bg);
+    box-shadow: 0 10px 26px rgba(0,0,0,.25); color: var(--fsp-muted); font-size: 12px; white-space: nowrap;
+}
+#${BAR_ID} .fsp-search:focus-within input:placeholder-shown ~ .fsp-hintpop { display: flex; }
+html.fsp-anim #${BAR_ID} .fsp-search:focus-within input:placeholder-shown ~ .fsp-hintpop { animation: fsp-rise .15s ease-out both; }
+#${BAR_ID} .fsp-hintpop code {
+    font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fsp-a-text);
+    padding: 1px 5px; border-radius: 5px; background: var(--fsp-a-soft);
+}
 #${BAR_ID} .fsp-x {
     width: 24px; height: 24px; padding: 0; margin: 0; display: grid; place-items: center; border: 0; border-radius: 7px;
     background: transparent; color: var(--fsp-muted); cursor: pointer;
@@ -1089,7 +1161,7 @@ html.fsp-compact #${BAR_ID} .fsp-search input, html.fsp-compact #${BAR_ID} .fsp-
 
 @media (max-width: 760px) {
     #${BAR_ID} .fsp-head-actions { width: 100%; }
-    #${BAR_ID} .fsp-cat { flex: 1; width: auto; }
+    #${BAR_ID} .fsp-goto { margin-right: auto; }
     #${BAR_ID} .fsp-actions { width: 100%; }
     #${BAR_ID} .fsp-actions .fsp-btn { flex: 1; justify-content: center; }
     #${BAR_ID} #f-group { max-width: none; }
@@ -1113,7 +1185,27 @@ html.fsp-anim .fsp-item.fsp-new { animation: fsp-rise .35s ease-out both; }
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--fsp-a) 30%, transparent) inset;
 }
 .fsp-kw a, a.fsp-kw { color: var(--fsp-a-text) !important; text-decoration: none !important; }
-html.fsp-active :is(${PAGER_SEL}):not(#${BAR_ID} *) { display: none !important; }
+html.fsp-active:not(.fsp-bar-collapsed) :is(${PAGER_SEL}):not(#${BAR_ID} *) { display: none !important; }
+
+/* toast */
+.fsp-toast {
+    position: fixed; left: 50%; bottom: 22px; z-index: 2147483646; display: flex; align-items: center; gap: 8px;
+    max-width: min(560px, calc(100vw - 24px)); padding: 8px 8px 8px 16px; border-radius: 14px;
+    background: var(--fsp-text); color: var(--fsp-bg); box-shadow: 0 14px 40px rgba(0,0,0,.35);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    opacity: 0; pointer-events: none; transform: translate(-50%, 12px); transition: opacity .2s ease, transform .2s ease;
+}
+.fsp-toast.fsp-show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.fsp-toast span { flex: 1; min-width: 0; }
+.fsp-toast button {
+    flex: none; height: 30px; padding: 0 12px; margin: 0; border: 0; border-radius: 9px; cursor: pointer;
+    font: inherit; font-weight: 700; background: var(--fsp-a); color: #fff;
+}
+.fsp-toast button + button:not(.fsp-toast-x) { background: transparent; color: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fsp-bg) 35%, transparent); }
+.fsp-toast button:hover { filter: brightness(1.1); }
+.fsp-toast .fsp-toast-x { width: 30px; padding: 0; display: grid; place-items: center; background: transparent; color: inherit; opacity: .6; }
+.fsp-toast .fsp-toast-x:hover { opacity: 1; }
+.fsp-toast .fsp-toast-x svg { width: 14px; height: 14px; }
 
 /* empty state */
 .fsp-empty {
@@ -1139,23 +1231,28 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         bar.id = BAR_ID;
         bar.setAttribute('aria-label', SCRIPT_NAME);
         const current = currentCategoryUrl();
-        const categoryOptions = CATEGORIES.map(([name, slug]) => {
+        const gotoItems = CATEGORIES.map(([name, slug, icon]) => {
             const url = homeUrl() + slug;
-            return `<option value="${escapeHTML(url)}"${url === current ? ' selected' : ''}>${name}</option>`;
+            const here = url === current;
+            return `<a role="menuitem" href="${escapeHTML(url)}"${here ? ' aria-current="page"' : ''}>${ICON[icon]}<span>${name}</span>${here ? `<em>${ICON.check}You're here</em>` : ''}</a>`;
         }).join('');
 
         bar.innerHTML = `
 <div class="fsp-head">
     <div class="fsp-brand">
-        <span class="fsp-logo">${ICON.search}</span>
+        <button type="button" class="fsp-logo" id="fsp-logo" title="Collapse to logo" aria-label="Collapse ${SCRIPT_NAME}" aria-expanded="true" aria-controls="fsp-body">${ICON.search}</button>
         <span class="fsp-title">${SCRIPT_NAME}</span>
         <span class="fsp-count" id="fsp-count" aria-live="polite"></span>
     </div>
     <div class="fsp-head-actions">
-        <select id="f-category" class="fsp-field fsp-cat" title="Switch category (opens the page)" aria-label="Category">
-            <option value=""${current ? '' : ' selected'}>Category…</option>${categoryOptions}
-        </select>
-        <button type="button" class="fsp-icon" id="fsp-collapse" title="Collapse" aria-expanded="true" aria-controls="fsp-body">${ICON.chevron}</button>
+        <div class="fsp-goto">
+            <button type="button" class="fsp-goto-btn" id="fsp-goto-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="fsp-goto-menu" title="Quickly jump to a section of the site">${ICON.compass}<span>Go to</span><i class="fsp-chev">${ICON.chevron}</i></button>
+            <div class="fsp-menu" id="fsp-goto-menu" role="menu" aria-label="Go to" hidden>
+                <div class="fsp-menu-label">Go to</div>
+                ${gotoItems}
+            </div>
+        </div>
+        <button type="button" class="fsp-icon" id="fsp-collapse" title="Collapse to logo" aria-label="Collapse to logo">${ICON.collapse}</button>
         <button type="button" class="fsp-icon" id="fsp-support-btn" title="Support development" aria-label="Support development">${ICON.heart}</button>
         <button type="button" class="fsp-icon" id="fsp-settings-btn" title="Settings (Alt+Shift+R)" aria-label="Settings">${ICON.cog}</button>
     </div>
@@ -1163,8 +1260,8 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
 <div class="fsp-body" id="fsp-body">
     <div class="fsp-tip" id="fsp-tip">
         ${ICON.info}
-        <span><b>Tip:</b> search on the main site first, then narrow the results here. Typing filters what is loaded; press <b>Search</b> or <kbd>Enter</kbd> to scan every page of this listing.</span>
-        <button type="button" class="fsp-x" id="fsp-tip-close" title="Hide tip (turn it back on in Settings)" aria-label="Hide tip">${ICON.close}</button>
+        <span><b>Tip:</b> search on the main site first, then narrow the results here. Typing filters the releases already loaded; <b>Search</b> scans every page of this listing.</span>
+        <button type="button" class="fsp-x" id="fsp-tip-close" title="Hide tip" aria-label="Hide tip">${ICON.close}</button>
     </div>
     <div class="fsp-label">Filters</div>
     <div class="fsp-row">
@@ -1188,11 +1285,16 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
     <div class="fsp-row">
         <div class="fsp-search">
             ${ICON.search}
-            <input type="text" id="f-search" placeholder='Filter releases…  -word hides, "quotes" for exact' autocomplete="off" spellcheck="false" aria-label="Search releases">
+            <input type="text" id="f-search" placeholder="Search releases…" autocomplete="off" spellcheck="false" aria-label="Search releases" aria-describedby="fsp-search-hint">
             <span class="fsp-search-end">
                 <kbd title="Press / to jump here">/</kbd>
                 <button type="button" class="fsp-x" id="fsp-search-clear" title="Clear search (Esc)" aria-label="Clear search" hidden>${ICON.close}</button>
             </span>
+            <div class="fsp-hintpop" id="fsp-search-hint">
+                <span><kbd>Enter</kbd> scan every page</span>
+                <span><code>-cam</code> hide a word</span>
+                <span><code>"web-dl"</code> exact phrase</span>
+            </div>
         </div>
         <div class="fsp-actions">
             <button type="button" id="f-stop-loading" class="fsp-btn fsp-btn-warn" hidden>Stop</button>
@@ -1241,8 +1343,19 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         bar.querySelector('#f-clear').addEventListener('click', () => clearFilters());
         bar.querySelector('#fsp-settings-btn').addEventListener('click', e => openPanel('settings', e.currentTarget));
         bar.querySelector('#fsp-support-btn').addEventListener('click', e => openPanel('support', e.currentTarget));
-        bar.querySelector('#fsp-collapse').addEventListener('click', () => setSetting('collapsed', !settings.collapsed));
-        bar.querySelector('#fsp-tip-close').addEventListener('click', () => setSetting('showTip', false));
+        bar.querySelector('#fsp-collapse').addEventListener('click', () => {
+            setSetting('collapsed', true);
+            $('fsp-logo')?.focus();
+        });
+        bar.querySelector('#fsp-logo').addEventListener('click', () => setSetting('collapsed', !settings.collapsed));
+        bar.querySelector('#fsp-tip-close').addEventListener('click', () => {
+            setSetting('showTip', false);
+            showToast('Tip hidden. Turn it back on in Settings → Behaviour.', [
+                ['Settings', () => openPanel('settings')],
+                ['Undo', () => setSetting('showTip', true)],
+            ]);
+        });
+        bindGotoMenu(bar);
         bar.querySelector('#fsp-search-clear').addEventListener('click', () => {
             search.value = '';
             syncSearchClear();
@@ -1269,10 +1382,73 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         for (const id of ['f-dv', 'f-hdr', 'f-res', 'f-group', 'f-sort']) bar.querySelector(`#${id}`).addEventListener('change', () => applyFilters());
         for (const id of ['f-rating', 'f-minsize', 'f-maxsize']) bar.querySelector(`#${id}`).addEventListener('input', filtersSoon);
 
-        bar.querySelector('#f-category').addEventListener('change', function () {
-            if (!this.value) return;
-            if (this.value.replace(/\/+$/, '') !== location.href.split(/[?#]/)[0].replace(/\/+$/, '')) location.href = this.value;
+    }
+
+    function bindGotoMenu(bar) {
+        const btn = bar.querySelector('#fsp-goto-btn');
+        const menu = bar.querySelector('#fsp-goto-menu');
+        const links = () => [...menu.querySelectorAll('a')];
+        const setOpen = (open, focusFirst = false) => {
+            menu.hidden = !open;
+            btn.setAttribute('aria-expanded', String(open));
+            if (open && focusFirst) (menu.querySelector('[aria-current]') || links()[0])?.focus();
+        };
+        btn.addEventListener('click', () => setOpen(menu.hidden, false));
+        btn.addEventListener('keydown', e => {
+            if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true, true); }
         });
+        menu.addEventListener('keydown', e => {
+            const list = links();
+            const i = list.indexOf(document.activeElement);
+            if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+            else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.focus(); }
+            else if (e.key === 'Tab') setOpen(false);
+        });
+        document.addEventListener('pointerdown', e => {
+            if (!menu.hidden && !e.composedPath().includes(menu.parentElement)) setOpen(false);
+        }, true);
+    }
+
+    // ---------- toast (page level) ----------
+    let pageToastTimer = 0;
+    function showToast(text, actions = []) {
+        let toast = $('fsp-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'fsp-toast';
+            toast.className = 'fsp-toast';
+            toast.setAttribute('role', 'status');
+            document.body.append(toast);
+        }
+        toast.replaceChildren();
+        const msg = document.createElement('span');
+        msg.textContent = text;
+        toast.append(msg);
+        for (const [label, fn] of actions) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            b.addEventListener('click', () => { hide(); fn(); });
+            toast.append(b);
+        }
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'fsp-toast-x';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.innerHTML = ICON.close;
+        close.addEventListener('click', () => hide());
+        toast.append(close);
+        function hide() {
+            clearTimeout(pageToastTimer);
+            toast.classList.remove('fsp-show');
+        }
+        void toast.offsetWidth; // restart the entrance transition
+        toast.classList.add('fsp-show');
+        clearTimeout(pageToastTimer);
+        pageToastTimer = setTimeout(hide, 6500);
+        toast.onmouseenter = () => clearTimeout(pageToastTimer);
+        toast.onmouseleave = () => { pageToastTimer = setTimeout(hide, 2500); };
     }
 
     function initBar(items) {
@@ -1714,10 +1890,12 @@ kbd {
 
         if (state.bar) {
             state.bar.classList.toggle('fsp-collapsed', settings.collapsed);
-            const collapse = $('fsp-collapse');
-            if (collapse) {
-                collapse.setAttribute('aria-expanded', String(!settings.collapsed));
-                collapse.title = settings.collapsed ? 'Expand' : 'Collapse';
+            html.classList.toggle('fsp-bar-collapsed', settings.collapsed);
+            const logo = $('fsp-logo');
+            if (logo) {
+                logo.setAttribute('aria-expanded', String(!settings.collapsed));
+                logo.title = settings.collapsed ? `Expand ${SCRIPT_NAME}` : 'Collapse to logo';
+                logo.setAttribute('aria-label', logo.title);
             }
             const tip = $('fsp-tip');
             if (tip) tip.hidden = !settings.showTip;
