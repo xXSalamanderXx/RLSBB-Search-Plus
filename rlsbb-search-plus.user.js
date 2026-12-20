@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.0.3
+// @version      2.0.4
 // @description  Fast filtering, live search, parallel page scanning, sorting, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.3';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.4';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -2097,19 +2097,22 @@ kbd {
                 t.value = value;
                 setSetting(key, value);
             } else if (t.hasAttribute('data-keywords')) {
-                setSetting('keywords', t.value);
+                settings.keywords = t.value;
+                keywordsSoon.flush();
                 renderKeywordPreview();
             }
         });
 
-        const keywordsSoon = debounce(value => { setSetting('keywords', value); }, 350);
+        // settings.keywords already holds the typed text (for the live preview), so save and apply
+        // directly: setSetting() would see "no change" and skip both.
+        const keywordsSoon = debounce(() => { store.set('settings', settings); applySettings(); }, 350);
         root.addEventListener('input', e => {
             const t = e.target;
             if (t.dataset.number === 'concurrency') t.nextElementSibling.textContent = t.value;
             else if (t.hasAttribute('data-keywords')) {
                 settings.keywords = t.value; // preview straight away, save shortly after
                 renderKeywordPreview();
-                keywordsSoon(t.value);
+                keywordsSoon();
             } else if (t.hasAttribute('data-custom-accent')) setAccent(t.value);
         });
 
