@@ -1,1631 +1,1816 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      1.0.6
-// @description  Filtering, live custom search, safer clear handling, custom pagination, keyword highlighting, and category switching for RLSBB
+// @version      2.0.0
+// @description  Fast filtering, live search, parallel page scanning, sorting, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
+// @license      MIT
+// @icon         data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff9b33'/%3E%3Cstop offset='1' stop-color='%23ff5a00'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ccircle cx='28' cy='28' r='12' fill='none' stroke='%23fff' stroke-width='6'/%3E%3Cpath d='M37 37l11 11' stroke='%23fff' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E
 // @homepage     https://github.com/xXSalamanderXx/RLSBB-Search-Plus/
 // @supportURL   https://github.com/xXSalamanderXx/RLSBB-Search-Plus/issues/
 // @updateURL    https://github.com/xXSalamanderXx/RLSBB-Search-Plus/raw/refs/heads/main/rlsbb-search-plus.user.js
 // @downloadURL  https://github.com/xXSalamanderXx/RLSBB-Search-Plus/raw/refs/heads/main/rlsbb-search-plus.user.js
 // @match        *://rlsbb.ru/*
-// @match        *://www.rlsbb.ru/*
 // @match        *://*.rlsbb.ru/*
 // @match        *://rlsbb.to/*
-// @match        *://www.rlsbb.to/*
 // @match        *://*.rlsbb.to/*
 // @match        *://rlsbb.com/*
-// @match        *://www.rlsbb.com/*
 // @match        *://*.rlsbb.com/*
 // @match        *://rlsbb.cc/*
-// @match        *://www.rlsbb.cc/*
 // @match        *://*.rlsbb.cc/*
 // @match        *://rlsbb.in/*
-// @match        *://www.rlsbb.in/*
 // @match        *://*.rlsbb.in/*
 // @run-at       document-end
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @grant        GM_addValueChangeListener
 // ==/UserScript==
 
-(function () {
+/* How it works
+   - Every release card is parsed once (title, size, rating, resolutions, group, HDR/DV)
+     and the result is cached, so filtering and live search never touch layout.
+   - "Search" scans every page of the current listing with a small pool of parallel
+     requests. Pages are inserted strictly in order and duplicates are dropped.
+   - Settings live in userscript storage, so they are shared by every RLSBB mirror
+     and stay in step across open tabs. Open them with the cog, the userscript
+     manager's menu, or Alt + Shift + R. */
+(() => {
     'use strict';
 
+    // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const SCRIPT_ID = 'rlsbb-search-plus';
-
-    const ACCENT = '#ff7a00';
-    const ACCENT_BG = 'rgba(255,122,0,0.10)';
-    const ACCENT_BORDER = 'rgba(255,122,0,0.40)';
-
-    const SEARCH_ORANGE_TOP = '#ff8c1a';
-    const SEARCH_ORANGE_BOTTOM = '#ff6a00';
-    const SEARCH_ORANGE_HOVER_TOP = '#ff9b33';
-    const SEARCH_ORANGE_HOVER_BOTTOM = '#ff7a00';
-    const SEARCH_ORANGE_BORDER = 'rgba(255,140,26,0.65)';
-    const SEARCH_ORANGE_GLOW = 'rgba(255,122,0,0.28)';
-    const SEARCH_STATUS_ORANGE = '#ff9b33';
-
-    const MAIN_BOX_GLOW = 'rgba(255,122,0,0.18)';
-    const MAIN_BOX_GLOW_HOVER = 'rgba(255,122,0,0.34)';
-
-    const KEYWORD_REGEX = /\b(rapidgator|nitroflare|torrent)\b/gi;
-
-    let isLoadingPages = false;
-    let abortController = null;
-    let rootContainer = null;
-    let resultsGrid = null;
-    let observer = null;
-    let observerPaused = false;
-    let clearInProgress = false;
-    let nativePaginationHTML = '';
-    let refreshTimer = null;
-    let baseListingUrl = '';
-    let searchRunId = 0;
-    let activeLoadToken = 0;
-    let isStoppingNow = false;
-    let uiRefreshQueued = false;
-    let suppressObserverUntil = 0;
-    let pendingClearAfterStop = false;
-    let clearRetryTimer = null;
-
-    const seenReleaseLinks = new Set();
-
-    function injectStyles() {
-        if (document.getElementById(`${SCRIPT_ID}-styles`)) return;
-
-        const style = document.createElement('style');
-        style.id = `${SCRIPT_ID}-styles`;
-        style.textContent = `
-            #${SCRIPT_ID}-bar {
-                position: relative;
-                z-index: 999;
-                clear: both;
-                width: 100%;
-                max-width: 100%;
-                box-sizing: border-box;
-                overflow: visible;
-                margin: 0 0 28px 0;
-                padding: 16px 20px 20px 20px;
-                border-radius: 14px;
-                border: 1px solid rgba(255,255,255,0.08);
-                background: #0d1015;
-                color: #f3f4f6;
-                font-size: 13px;
-                box-shadow:
-                    0 6px 24px rgba(0,0,0,0.35),
-                    0 0 0 1px rgba(255,122,0,0.08) inset,
-                    0 0 26px ${MAIN_BOX_GLOW},
-                    0 0 44px rgba(255,122,0,0.08);
-                transition: box-shadow 0.22s ease, transform 0.22s ease;
-            }
-
-            #${SCRIPT_ID}-bar:hover {
-                box-shadow:
-                    0 10px 28px rgba(0,0,0,0.40),
-                    0 0 0 1px rgba(255,122,0,0.12) inset,
-                    0 0 34px ${MAIN_BOX_GLOW_HOVER},
-                    0 0 56px rgba(255,122,0,0.14);
-            }
-
-            #${SCRIPT_ID}-bar * {
-                box-sizing: border-box;
-            }
-
-            /* Neon Flow Gradient Animation for Title */
-            @keyframes neonFlow {
-                0% { background-position: 0% 50%; }
-                50% { background-position: 100% 50%; }
-                100% { background-position: 0% 50%; }
-            }
-
-            .fs-title-neon {
-                font-size: 26px;
-                font-weight: 900;
-                font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-                background: linear-gradient(270deg, #ff0055, #ff7a00, #ffcc00, #ff7a00, #ff0055);
-                background-size: 200% auto;
-                color: transparent;
-                -webkit-background-clip: text;
-                background-clip: text;
-                animation: neonFlow 4s linear infinite;
-                letter-spacing: 0.5px;
-                text-shadow: 0 0 12px rgba(255, 122, 0, 0.25);
-                display: flex;
-                align-items: center;
-                gap: 6px;
-                margin: 0;
-            }
-
-            #${SCRIPT_ID}-bar .fs-header-row {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                flex-wrap: wrap;
-                gap: 12px;
-                margin-bottom: 12px;
-            }
-
-            #${SCRIPT_ID}-bar .fs-filter-label {
-                font-size: 11px;
-                color: #8b949e;
-                text-transform: uppercase;
-                letter-spacing: 0.8px;
-                margin-bottom: 10px;
-                font-weight: 700;
-                display: block;
-            }
-
-            #${SCRIPT_ID}-bar .fs-toolbar-row {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 10px;
-                align-items: center;
-                width: 100%;
-                min-width: 0;
-            }
-
-            #${SCRIPT_ID}-bar .fs-toolbar-left {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 10px;
-                align-items: center;
-                min-width: 0;
-                flex: 1 1 auto;
-            }
-
-            #${SCRIPT_ID}-bar .fs-toolbar-right {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 10px;
-                align-items: center;
-                justify-content: flex-end;
-                min-width: 0;
-                flex: 0 0 auto;
-            }
-
-            #${SCRIPT_ID}-bar .fs-search-select {
-                flex: 0 1 180px;
-                min-width: 170px;
-            }
-
-            #${SCRIPT_ID}-bar .fs-search-input {
-                flex: 1 1 340px;
-                min-width: 240px;
-                max-width: 100%;
-            }
-
-            #${SCRIPT_ID}-bar .fs-size-pair {
-                display: inline-flex;
-                gap: 8px;
-                align-items: center;
-                flex: 0 0 auto;
-                white-space: nowrap;
-            }
-
-            #${SCRIPT_ID}-bar .fs-section-line {
-                border-top: 1px solid rgba(255,255,255,0.06);
-                margin: 14px 0;
-                width: 100%;
-            }
-
-            #f-progress-bar.fs-active {
-                background: linear-gradient(90deg, #ff6a00 0%, #ff9b33 100%);
-                box-shadow: 0 0 10px rgba(255, 122, 0, 0.8), 0 0 5px rgba(255, 122, 0, 0.5) inset;
-            }
-
-            .fs-search-match {
-                outline: 1px solid rgba(255,140,26,0.65);
-                box-shadow:
-                    0 0 0 1px rgba(255,140,26,0.26) inset,
-                    0 0 18px rgba(255,122,0,0.18),
-                    0 0 34px rgba(255,122,0,0.10) !important;
-            }
-
-            .fs-visible-card {
-                border-radius: 14px !important;
-                overflow: hidden;
-                box-shadow:
-                    0 0 0 1px rgba(255,140,26,0.22),
-                    0 0 20px rgba(255,122,0,0.18),
-                    0 0 38px rgba(255,122,0,0.10) !important;
-                transition: box-shadow 0.2s ease, transform 0.2s ease;
-            }
-
-            .fs-visible-card:hover {
-                box-shadow:
-                    0 0 0 1px rgba(255,140,26,0.32),
-                    0 0 26px rgba(255,122,0,0.24),
-                    0 0 46px rgba(255,122,0,0.14) !important;
-                transform: translateY(-1px);
-            }
-
-            .fs-linkword-highlight {
-                display: inline-block;
-                padding: 0 5px;
-                margin: 0 1px;
-                border-radius: 999px;
-                background: rgba(255,122,0,0.18);
-                color: #ff9b33 !important;
-                box-shadow:
-                    0 0 0 1px rgba(255,122,0,0.22) inset,
-                    0 0 10px rgba(255,122,0,0.12);
-                font-weight: 700;
-            }
-
-            .fs-linkword-highlight a,
-            a.fs-linkword-highlight {
-                color: #ff9b33 !important;
-                text-decoration: none !important;
-            }
-
-            .fs-hide-pagination {
-                display: none !important;
-            }
-
-            #f-load-status,
-            #f-search-status {
-                min-height: 18px;
-            }
-
-            #f-custom-pagination {
-                margin-top: 18px;
-                padding-top: 16px;
-                border-top: 1px solid rgba(255,255,255,0.08);
-            }
-
-            #f-custom-pagination .fs-pagination-wrap {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 8px;
-                align-items: center;
-            }
-
-            #f-custom-pagination a,
-            #f-custom-pagination span {
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                min-width: 34px;
-                height: 32px;
-                padding: 0 10px;
-                border-radius: 8px;
-                font-size: 13px;
-                line-height: 1;
-                text-decoration: none;
-                box-sizing: border-box;
-                white-space: nowrap;
-            }
-
-            #f-custom-pagination a {
-                color: #f3f4f6;
-                background: #171a21;
-                border: 1px solid rgba(255,255,255,0.10);
-                transition: all 0.18s ease;
-            }
-
-            #f-custom-pagination a:hover {
-                border-color: rgba(255,140,26,0.50);
-                box-shadow: 0 0 0 1px rgba(255,140,26,0.12) inset;
-                transform: translateY(-1px);
-            }
-
-            #f-custom-pagination .current,
-            #f-custom-pagination .active {
-                color: #ffffff;
-                background: linear-gradient(180deg, ${SEARCH_ORANGE_TOP} 0%, ${SEARCH_ORANGE_BOTTOM} 100%);
-                border: 1px solid ${SEARCH_ORANGE_BORDER};
-                font-weight: 700;
-                text-shadow:
-                    -1px 0 rgba(0,0,0,0.98),
-                    0 1px rgba(0,0,0,0.98),
-                    1px 0 rgba(0,0,0,0.98),
-                    0 -1px rgba(0,0,0,0.98);
-            }
-
-            #fs-empty-state {
-                display: none;
-                margin: 18px 0 10px 0;
-                padding: 18px 16px;
-                border: 1px solid rgba(255,255,255,0.08);
-                border-radius: 10px;
-                background: #11161c;
-                color: #d1d5db;
-                font-size: 14px;
-                line-height: 1.5;
-                text-align: center;
-            }
-
-            #f-category-note {
-                display: block;
-                margin-top: 0px;
-                margin-bottom: 6px;
-                padding: 10px 14px;
-                border-radius: 8px;
-                background: rgba(255, 140, 26, 0.15);
-                border: 1px solid rgba(255, 140, 26, 0.3);
-                color: #e5e7eb;
-                font-size: 12px;
-                line-height: 1.5;
-            }
-
-            @media (max-width: 980px) {
-                #${SCRIPT_ID}-bar .fs-header-row {
-                    flex-direction: column;
-                    align-items: flex-start;
-                }
-
-                #${SCRIPT_ID}-bar .fs-toolbar-left,
-                #${SCRIPT_ID}-bar .fs-toolbar-right {
-                    flex: 1 1 100%;
-                    justify-content: flex-start;
-                }
-
-                #${SCRIPT_ID}-bar .fs-search-select,
-                #${SCRIPT_ID}-bar .fs-search-input {
-                    flex: 1 1 100%;
-                    min-width: 100%;
-                }
-
-                #${SCRIPT_ID}-bar .fs-size-pair {
-                    flex-wrap: nowrap;
-                }
-            }
-        `;
-        document.head.appendChild(style);
-    }
-
-    function getCurrentOrigin() {
-        return window.location.origin;
-    }
-
-    function getHomeUrl() {
-        const origin = getCurrentOrigin();
-        if (origin.includes('search.')) {
-            return origin.replace('search.', '');
-        }
-        return `${origin}/`;
-    }
-
-    function getMoviesUrl() {
-        return `${getHomeUrl()}category/movies/`;
-    }
-
-    function getTvShowsUrl() {
-        return `${getHomeUrl()}category/tv-shows/`;
-    }
-
-    function getCurrentPath() {
-        return window.location.pathname.replace(/\/+$/, '/');
-    }
-
-    function isHomeCategoryPage() {
-        return getCurrentPath() === '/';
-    }
-
-    function isMoviesCategoryPage() {
-        return getCurrentPath().startsWith('/category/movies/');
-    }
-
-    function isTvShowsCategoryPage() {
-        return getCurrentPath().startsWith('/category/tv-shows/');
-    }
-
-    function syncCategorySelectToLocation() {
-        const select = document.getElementById('f-category');
-        if (!select) return;
-
-        if (isMoviesCategoryPage()) {
-            select.value = getMoviesUrl();
-        } else if (isTvShowsCategoryPage()) {
-            select.value = getTvShowsUrl();
-        } else if (isHomeCategoryPage() && !window.location.hostname.startsWith('search.')) {
-            select.value = getHomeUrl();
-        } else {
-            select.value = '';
-        }
-    }
-
-    function findPostItems(scope = document) {
-        const selectors = [
-            'article.post',
-            'article.hentry',
-            'article[id^="post-"]',
-            '.post[id^="post-"]',
-            '.post.hentry'
-        ];
-
-        const raw = [];
-        for (const selector of selectors) {
-            for (const node of scope.querySelectorAll(selector)) raw.push(node);
-        }
-
-        const unique = Array.from(new Set(raw)).filter(node => {
-            if (!(node instanceof Element)) return false;
-            if (node.closest('#' + SCRIPT_ID + '-bar')) return false;
-
-            if (node.querySelector('article.post, article.hentry, article[id^="post-"]')) {
-                const inner = node.querySelector('article.post, article.hentry, article[id^="post-"]');
-                if (inner && inner !== node) return false;
-            }
-
-            return !!getDetailUrl(node) || !!node.textContent.trim();
-        });
-
-        return unique;
-    }
-
-    function pickResultsGrid(scope = document) {
-        const candidates = [
-            '.posts',
-            '.post-list',
-            '.entries',
-            '.archive-posts',
-            '.blog-posts',
-            '.content-area',
-            '#content',
-            '#main',
-            'main'
-        ];
-
-        for (const selector of candidates) {
-            const nodes = Array.from(scope.querySelectorAll(selector));
-            for (const node of nodes) {
-                if (findPostItems(node).length >= 2) return node;
-            }
-        }
-
-        const items = findPostItems(scope);
-        if (items.length) return items[0].parentElement || scope.body || scope.documentElement || scope;
-        return scope.body || scope.documentElement || scope;
-    }
-
-    function findContainer() {
-        return pickResultsGrid(document);
-    }
-
-    function getActiveResultsGrid(container = rootContainer || document) {
-        return resultsGrid || pickResultsGrid(container);
-    }
-
-    function getItemText(item) {
-        return (item.innerText || item.textContent || '').trim();
-    }
-
-    function getTitleNode(item) {
-        return item.querySelector('h1 a, h2 a, h3 a, .entry-title a, .post-title a, .title a');
-    }
-
-    function getDetailUrl(item) {
-        return getTitleNode(item)?.href || item.querySelector('a[rel="bookmark"]')?.href || '';
-    }
-
-    function getItemKey(item) {
-        return getDetailUrl(item) || getTitleNode(item)?.textContent?.trim() || getItemText(item).slice(0, 300);
-    }
-
-    function findNativePaginationElement(doc = document) {
-        return doc.querySelector('.wp-pagenavi, .pagination, .nav-links, .navigation.pagination, .paging-navigation');
-    }
-
-    function captureNativePagination() {
-        const el = findNativePaginationElement(document);
-        if (el) nativePaginationHTML = el.outerHTML;
-    }
-
-    function hideNativePagination() {
-        document.querySelectorAll('.wp-pagenavi, .pagination, .nav-links, .navigation.pagination, .page-numbers, .paging-navigation')
-            .forEach(el => el.classList.add('fs-hide-pagination'));
-    }
-
-    function renderCustomPagination() {
-        const host = document.getElementById('f-custom-pagination');
-        if (!host) return;
-
-        host.innerHTML = '';
-        if (!nativePaginationHTML) return;
-
-        const temp = document.createElement('div');
-        temp.innerHTML = nativePaginationHTML;
-        const original = temp.firstElementChild;
-        if (!original) return;
-
-        const wrap = document.createElement('div');
-        wrap.className = 'fs-pagination-wrap';
-
-        const items = Array.from(original.querySelectorAll('a, span'));
-        for (const item of items) {
-            const clone = item.cloneNode(true);
-            const rawText = (clone.textContent || '').trim();
-            if (!rawText) continue;
-
-            if (/^previous(\s+page)?$/i.test(rawText) || /^prev(ious)?$/i.test(rawText)) {
-                clone.textContent = '←';
-                clone.title = 'Previous Page';
-            } else if (/^next(\s+page)?$/i.test(rawText) || /^next$/i.test(rawText)) {
-                clone.textContent = '→';
-                clone.title = 'Next Page';
-            }
-
-            const finalText = (clone.textContent || '').trim();
-
-            if (clone.tagName.toLowerCase() === 'span') {
-                const cls = clone.className || '';
-                const isCurrent = /current|active/i.test(cls);
-                if (isCurrent || /^\d+$/.test(finalText) || finalText === '←' || finalText === '→') {
-                    if (isCurrent) clone.classList.add('current');
-                    wrap.appendChild(clone);
-                }
-            } else {
-                wrap.appendChild(clone);
-            }
-        }
-
-        if (wrap.children.length) host.appendChild(wrap);
-    }
-
-    function ensureEmptyState(container) {
-        const itemGrid = getActiveResultsGrid(container);
-        let emptyState = document.getElementById('fs-empty-state');
-
-        if (!emptyState) {
-            emptyState = document.createElement('div');
-            emptyState.id = 'fs-empty-state';
-            emptyState.textContent = 'No Results: Press Clear To Reset Search Filters or Modify Your Current Filters';
-            itemGrid.parentNode.insertBefore(emptyState, itemGrid);
-        }
-
-        return emptyState;
-    }
-
-    function updateEmptyState(container, hasVisibleItems) {
-        const emptyState = ensureEmptyState(container);
-        emptyState.style.display = hasVisibleItems ? 'none' : 'block';
-    }
-
-    function getBaseListingUrl() {
-        const url = new URL(window.location.href);
-        url.pathname = url.pathname.replace(/\/page\/\d+\/?$/, '/');
-        return `${url.origin}${url.pathname}${url.search}`;
-    }
-
-    function buildPageUrl(pageNum) {
-        const base = new URL(baseListingUrl || getBaseListingUrl());
-        if (pageNum <= 1) return base.toString();
-        const cleanPath = base.pathname.replace(/\/+$/, '');
-        return `${base.origin}${cleanPath}/page/${pageNum}/${base.search}`;
-    }
-
-    function normalizeSearchText(str) {
-        return (str || '')
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .trim();
-    }
-
-    function squeezeSearchText(str) {
-        return normalizeSearchText(str).replace(/[^a-z0-9]+/g, '');
-    }
-
-    function escapeRegExp(str) {
-        return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    }
-
-    function matchesCustomSearchText(text, query) {
-        if (!query) return true;
-
-        const normalizedText = normalizeSearchText(text);
-        const squeezedText = squeezeSearchText(text);
-        const tokens = normalizeSearchText(query).split(/[^a-z0-9]+/).filter(Boolean);
-
-        if (!tokens.length) return true;
-
-        const squeezedQuery = tokens.join('');
-        if (squeezedQuery && squeezedText.includes(squeezedQuery)) return true;
-
-        const loosePattern = tokens.map(escapeRegExp).join('[^a-z0-9]*');
-        try {
-            return new RegExp(loosePattern, 'i').test(normalizedText);
-        } catch (_) {
-            return normalizedText.includes(normalizeSearchText(query));
-        }
-    }
-
-    function hasDV(item) {
-        return /\b(dolby\s*vision|dv)\b/i.test(getItemText(item));
-    }
-
-    function hasHDR(item) {
-        return /\b(hdr|hdr10\+?|uhd)\b/i.test(getItemText(item));
-    }
-
-    function getRating(item) {
-        const text = getItemText(item);
-        const match = text.match(/(\d+(\.\d+)?)\s*\/\s*10/i) || text.match(/imdb[^0-9]{0,12}(\d+(\.\d+)?)/i);
-        return match ? parseFloat(match[1]) : 0;
-    }
-
-    function getSize(item) {
-        const text = getItemText(item);
-        const match = text.match(/(\d+(\.\d+)?)\s*(GB|MB)\b/i);
-        if (!match) return null;
-
-        const value = parseFloat(match[1]);
-        const unit = match[3].toUpperCase();
-        return unit === 'MB' ? value / 1024 : value;
-    }
-
-    function getResolution(item) {
-        const text = getItemText(item);
-        if (/\b2160p\b|\b4k\b|\buhd\b/i.test(text)) return '2160p';
-        if (/\b1440p\b/i.test(text)) return '1440p';
-        if (/\b1080p\b/i.test(text)) return '1080p';
-        if (/\b720p\b/i.test(text)) return '720p';
-        if (/\b576p\b/i.test(text)) return '576p';
-        if (/\b480p\b/i.test(text)) return '480p';
-        if (/\b360p\b/i.test(text)) return '360p';
-        return '';
-    }
-
-    function getGroup(item) {
-        const title = getTitleNode(item)?.textContent?.trim() || getItemText(item).split('\n')[0] || '';
-        const clean = title.replace(/\(\s*\d+(\.\d+)?\s*(GB|MB)\s*\)/i, '').trim();
-        const parts = clean.split('-').map(s => s.trim()).filter(Boolean);
-        if (parts.length < 2) return '';
-        return parts[parts.length - 1];
-    }
-
-    function indexExistingItems(container) {
-        for (const item of findPostItems(container)) {
-            const key = getItemKey(item);
-            if (key) seenReleaseLinks.add(key);
-        }
-    }
-
-    function buildGroupDropdown(container) {
-        const select = document.getElementById('f-group');
-        if (!select) return;
-
-        const current = select.value;
-        const groups = new Set();
-
-        for (const item of findPostItems(container)) {
-            if (item.style.display === 'none') continue;
-            const g = getGroup(item);
-            if (g) groups.add(g);
-        }
-
-        const sorted = Array.from(groups).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-        select.innerHTML = '<option value="">All Release Groups</option>';
-
-        for (const g of sorted) {
-            const opt = document.createElement('option');
-            opt.value = g.toLowerCase();
-            opt.textContent = g;
-            select.appendChild(opt);
-        }
-
-        if (current && Array.from(select.options).some(o => o.value === current)) {
-            select.value = current;
-        }
-    }
-
-    function getFilterValues() {
-        return {
-            onlyDV: document.getElementById('f-dv')?.checked || false,
-            onlyHDR: document.getElementById('f-hdr')?.checked || false,
-            res: document.getElementById('f-res')?.value || '',
-            minRating: parseFloat(document.getElementById('f-rating')?.value) || 0,
-            minSize: parseFloat(document.getElementById('f-minsize')?.value) || 0,
-            maxSize: parseFloat(document.getElementById('f-maxsize')?.value) || Infinity,
-            group: (document.getElementById('f-group')?.value || '').toLowerCase().trim(),
-            search: (document.getElementById('f-search')?.value || '').trim(),
-        };
-    }
-
-    function itemMatchesBaseFilters(item, f) {
-        if (f.onlyDV && !hasDV(item)) return false;
-        if (f.onlyHDR && !hasHDR(item)) return false;
-        if (f.res && getResolution(item) !== f.res) return false;
-        if (getRating(item) < f.minRating) return false;
-
-        const size = getSize(item);
-        if (size !== null && (size < f.minSize || size > f.maxSize)) return false;
-
-        if (f.group && getGroup(item).toLowerCase() !== f.group) return false;
-        return true;
-    }
-
-    function saveFilters() {
-        const data = {};
-        for (const el of document.querySelectorAll(`#${SCRIPT_ID}-bar input, #${SCRIPT_ID}-bar select`)) {
-            if (el.id === 'f-category') continue;
-            data[el.id] = el.type === 'checkbox' ? el.checked : el.value;
-        }
-
-        try {
-            localStorage.setItem(`${SCRIPT_ID}-filters`, JSON.stringify(data));
-        } catch (_) {}
-    }
-
-    function loadFilters() {
-        try {
-            const data = JSON.parse(localStorage.getItem(`${SCRIPT_ID}-filters`) || '{}');
-            for (const [id, val] of Object.entries(data)) {
-                if (id === 'f-category') continue;
-                const el = document.getElementById(id);
-                if (!el) continue;
-                if (el.type === 'checkbox') el.checked = val;
-                else el.value = val;
-            }
-        } catch (_) {}
-    }
-
-    function setStatus(text = '') {
-        const el = document.getElementById('f-load-status');
-        if (el) el.textContent = text;
-    }
-
-    function showProgress() {
-        const wrap = document.getElementById('f-progress-wrap');
-        const bar = document.getElementById('f-progress-bar');
-        if (wrap) wrap.style.display = 'block';
-        if (bar) {
-            bar.style.width = '2%';
-            bar.classList.add('fs-active');
-        }
-    }
-
-    function updateProgress(current, max) {
-        const bar = document.getElementById('f-progress-bar');
-        if (!bar) return;
-        let pct = 0;
-        if (max > 0) {
-            pct = (current / max) * 100;
-        }
-        pct = Math.min(100, Math.max(2, pct)); 
-        bar.style.width = pct + '%';
-    }
-
-    function hideProgress(immediate = false) {
-        const wrap = document.getElementById('f-progress-wrap');
-        const bar = document.getElementById('f-progress-bar');
-
-        const done = () => {
-            if (wrap) wrap.style.display = 'none';
-            if (bar) {
-                bar.classList.remove('fs-active');
-                bar.style.width = '0%';
-            }
-        };
-
-        if (immediate) done();
-        else setTimeout(done, 350);
-    }
-
-    function pauseObserver() {
-        if (observer && !observerPaused) {
-            observer.disconnect();
-            observerPaused = true;
-        }
-    }
-
-    function resumeObserver() {
-        if (observer && observerPaused && resultsGrid) {
-            observer.observe(resultsGrid, { childList: true, subtree: true });
-            observerPaused = false;
-        }
-    }
-
-    function highlightKeywordLinks(container) {
-        for (const item of findPostItems(container)) {
-            const nodes = item.querySelectorAll('a, strong, b, span');
-            nodes.forEach(node => {
-                if (node.closest('#' + SCRIPT_ID + '-bar')) return;
-                const text = (node.textContent || '').trim();
-                if (KEYWORD_REGEX.test(text)) node.classList.add('fs-linkword-highlight');
-                else node.classList.remove('fs-linkword-highlight');
-                KEYWORD_REGEX.lastIndex = 0;
-            });
-        }
-    }
-
-    function styleVisibleResults(container) {
-        for (const item of findPostItems(container)) {
-            if (item.style.display === 'none') item.classList.remove('fs-visible-card');
-            else item.classList.add('fs-visible-card');
-        }
-        highlightKeywordLinks(container);
-    }
-
-    function applyFilters(container) {
-        const f = getFilterValues();
-        const items = findPostItems(container);
-        let searchMatches = 0;
-        let visibleCount = 0;
-
-        for (const item of items) {
-            const matchesBase = itemMatchesBaseFilters(item, f);
-            const matchesSearch = f.search ? matchesCustomSearchText(getItemText(item), f.search) : false;
-
-            if (f.search) {
-                const finalMatch = matchesBase && matchesSearch;
-                item.style.display = finalMatch ? '' : 'none';
-                item.classList.toggle('fs-search-match', finalMatch);
-                if (finalMatch) {
-                    searchMatches++;
-                    visibleCount++;
-                }
-            } else {
-                item.style.display = matchesBase ? '' : 'none';
-                item.classList.remove('fs-search-match');
-                if (matchesBase) visibleCount++;
-            }
-        }
-
-        if (!f.group) buildGroupDropdown(container);
-
-        const searchStatus = document.getElementById('f-search-status');
-        if (searchStatus) {
-            if (f.search) {
-                searchStatus.textContent = isLoadingPages
-                    ? `${searchMatches} Results Found For Custom Search — Searching More Pages....`
-                    : `${searchMatches} Results Found For Custom Search`;
-                searchStatus.style.display = 'block';
-                searchStatus.style.color = SEARCH_STATUS_ORANGE;
-            } else {
-                searchStatus.textContent = '';
-                searchStatus.style.display = 'none';
-            }
-        }
-
-        styleVisibleResults(container);
-        updateEmptyState(container, visibleCount > 0);
-        saveFilters();
-        return { searchMatches, visibleCount };
-    }
-
-    function queueUIRefresh(container, opts = {}) {
-        if (uiRefreshQueued) return;
-        uiRefreshQueued = true;
-
-        requestAnimationFrame(() => {
-            uiRefreshQueued = false;
-            hideNativePagination();
-            renderCustomPagination();
-            buildGroupDropdown(container);
-            applyFilters(container);
-            syncCategorySelectToLocation();
-
-            if (opts.clearStatus) {
-                setStatus('');
-                const searchStatus = document.getElementById('f-search-status');
-                if (searchStatus && !getFilterValues().search) {
-                    searchStatus.textContent = '';
-                    searchStatus.style.display = 'none';
-                }
-            }
-        });
-    }
-
-    function scheduleRefresh(container) {
-        clearTimeout(refreshTimer);
-        refreshTimer = setTimeout(() => {
-            queueUIRefresh(container);
-        }, 80);
-    }
-
-    function abortActiveLoading(reason = 'stopped') {
-        if (!abortController || isStoppingNow) return false;
-
-        isStoppingNow = true;
-        suppressObserverUntil = Date.now() + 800;
-        activeLoadToken++;
-        searchRunId++;
-
-        try {
-            abortController.abort(reason);
-        } catch (_) {}
-
-        return true;
-    }
-
-    function finishStopUI() {
-        abortController = null;
-        isLoadingPages = false;
-        isStoppingNow = false;
-
-        const stopBtn = document.getElementById('f-stop-loading');
-        const loadBtn = document.getElementById('f-loadall');
-
-        if (stopBtn) {
-            stopBtn.style.display = 'none';
-            stopBtn.disabled = false;
-        }
-        if (loadBtn) loadBtn.disabled = false;
-
-        hideProgress(true);
-    }
-
-    function stopLoading() {
-        if (!isLoadingPages && !abortController) {
-            if (pendingClearAfterStop && rootContainer) {
-                pendingClearAfterStop = false;
-                clearFilters(rootContainer);
-            }
-            return;
-        }
-
-        if (isStoppingNow) return;
-
-        const didAbort = abortActiveLoading('user-stop');
-
-        const stopBtn = document.getElementById('f-stop-loading');
-        const loadBtn = document.getElementById('f-loadall');
-
-        if (stopBtn) stopBtn.disabled = true;
-        if (loadBtn) loadBtn.disabled = true;
-
-        setStatus('Stopping Search....');
-        hideProgress(true);
-
-        if (!didAbort) {
-            finishStopUI();
-            queueUIRefresh(rootContainer);
-
-            if (pendingClearAfterStop && rootContainer) {
-                pendingClearAfterStop = false;
-                clearFilters(rootContainer);
-            }
-        }
-    }
-
-    function clearFilters(container) {
-        if (clearInProgress) return;
-
-        if (isLoadingPages || abortController || isStoppingNow) {
-            pendingClearAfterStop = true;
-            stopLoading();
-
-            clearTimeout(clearRetryTimer);
-            clearRetryTimer = setTimeout(function waitForStop() {
-                if (isLoadingPages || abortController || isStoppingNow) {
-                    clearRetryTimer = setTimeout(waitForStop, 60);
-                    return;
-                }
-
-                pendingClearAfterStop = false;
-                clearFilters(container);
-            }, 60);
-
-            return;
-        }
-
-        clearInProgress = true;
-        suppressObserverUntil = Date.now() + 1000;
-
-        try {
-            clearTimeout(refreshTimer);
-            clearTimeout(clearRetryTimer);
-            pauseObserver();
-
-            for (const el of document.querySelectorAll(`#${SCRIPT_ID}-bar input, #${SCRIPT_ID}-bar select`)) {
-                if (el.id === 'f-category') {
-                    continue;
-                } else if (el.type === 'checkbox') {
-                    el.checked = false;
-                } else {
-                    el.value = '';
-                }
-            }
-
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.0';
+    const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
+    const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
+    const BAR_ID = 'rlsbb-search-plus-bar';
+    const LEGACY_FILTERS_KEY = 'rlsbb-search-plus-filters'; // v1.x stored filters in localStorage
+
+    const ACCENTS = [
+        ['Orange', '#ff7a00'], ['Red', '#ef4444'], ['Pink', '#ec4899'], ['Purple', '#a855f7'],
+        ['Blue', '#3b82f6'], ['Teal', '#14b8a6'], ['Green', '#22c55e'], ['Gold', '#eab308'],
+    ];
+
+    const DEFAULTS = Object.freeze({
+        theme: 'dark',           // auto | dark | light
+        accent: '#ff7a00',
+        animations: true,
+        glow: true,
+        compact: false,
+        collapsed: false,
+        showTip: true,
+        rememberFilters: true,
+        newTab: false,
+        hideUnrated: true,       // v1 behaviour: a minimum rating hides releases with no rating
+        hideUnsized: false,      // v1 behaviour: size limits keep releases with no size
+        maxPages: 0,             // 0 = every page
+        concurrency: 3,
+        highlight: true,
+        keywords: 'rapidgator, nitroflare, torrent',
+    });
+
+    const FILTER_IDS = ['f-dv', 'f-hdr', 'f-res', 'f-rating', 'f-minsize', 'f-maxsize', 'f-group', 'f-sort', 'f-search'];
+    const RESOLUTIONS = ['2160p', '1440p', '1080p', '720p', '576p', '480p', '360p'];
+    const SORTS = [['default', 'Site order'], ['rating', 'Highest rated'], ['size-desc', 'Largest first'], ['size-asc', 'Smallest first'], ['title', 'Title A–Z']];
+    const CATEGORIES = [['Home', ''], ['Movies', 'category/movies/'], ['TV Shows', 'category/tv-shows/']];
+
+    const POST_SEL = 'article.post, article.hentry, article[id^="post-"], .post[id^="post-"], .post.hentry';
+    const TITLE_SEL = 'h1 a, h2 a, h3 a, .entry-title a, .post-title a, .title a';
+    const PAGER_SEL = '.wp-pagenavi, .pagination, .nav-links, .navigation.pagination, .paging-navigation';
+    const GRID_CANDIDATES = ['.posts', '.post-list', '.entries', '.archive-posts', '.blog-posts', '.content-area', '#content', '#main', 'main'];
+    const SKIP_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+    const UNBOUNDED_PAGE_CAP = 500; // safety cap when the pager does not say how many pages exist
+
+    const ICON = {
+        search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>',
+        cog: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
+        heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.7-9.7-9A5.6 5.6 0 0 1 12 5.6 5.6 5.6 0 0 1 21.7 12c-2.2 4.3-9.7 9-9.7 9z"/></svg>',
+        chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+        close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+        info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
+        star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m12 2.8 2.8 5.7 6.3.9-4.5 4.4 1 6.3L12 17.1l-5.6 3 1-6.3L2.9 9.4l6.3-.9z"/></svg>',
+        bug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="7" width="10" height="13" rx="5"/><path d="M9 7a3 3 0 0 1 6 0M3 13h4M17 13h4M4 7l3 2M20 7l-3 2M4 19l3-2M20 19l-3-2"/></svg>',
+        reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+    };
+
+    // Official Buy Me a Coffee button artwork (545x153), same as in The Words Highlighter.
+    const BMC_SVG = `<svg viewBox="0 0 545 153" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Buy me a coffee"><title>Buy me a coffee</title><path d="M0 24.48C0 10.9601 10.9601 0 24.48 0H520.2C533.72 0 544.68 10.9601 544.68 24.48V128.52C544.68 142.04 533.72 153 520.2 153H24.48C10.9601 153 0 142.04 0 128.52V24.48Z" fill="#FFDD00"/><path d="M109.522 50.3178L109.455 50.2783L109.299 50.2308C109.362 50.2836 109.44 50.3142 109.522 50.3178Z" fill="#0D0C22"/><path d="M110.507 57.3134L110.432 57.3344L110.507 57.3134Z" fill="#0D0C22"/><path d="M109.549 50.3062C109.54 50.3051 109.532 50.3031 109.524 50.3003C109.523 50.3058 109.523 50.3113 109.524 50.3168C109.533 50.3156 109.541 50.3119 109.549 50.3062Z" fill="#0D0C22"/><path d="M109.523 50.3205H109.536V50.3127L109.523 50.3205Z" fill="#0D0C22"/><path d="M110.447 57.3006L110.56 57.2361L110.602 57.2123L110.64 57.1715C110.569 57.2025 110.503 57.2462 110.447 57.3006Z" fill="#0D0C22"/><path d="M109.715 50.4713L109.604 50.3659L109.529 50.3251C109.57 50.3963 109.636 50.4488 109.715 50.4713Z" fill="#0D0C22"/><path d="M81.8801 118.353C81.7916 118.391 81.7142 118.451 81.6548 118.527L81.7246 118.482C81.772 118.439 81.8392 118.387 81.8801 118.353Z" fill="#0D0C22"/><path d="M98.0456 115.173C98.0456 115.073 97.9968 115.091 98.0087 115.447C98.0087 115.418 98.0206 115.389 98.0258 115.361C98.0324 115.298 98.0377 115.236 98.0456 115.173Z" fill="#0D0C22"/><path d="M96.3761 118.353C96.2877 118.391 96.2103 118.451 96.1509 118.527L96.2207 118.482C96.2681 118.439 96.3353 118.387 96.3761 118.353Z" fill="#0D0C22"/><path d="M70.4886 119.11C70.4215 119.052 70.3393 119.013 70.2515 118.999C70.3226 119.034 70.3937 119.068 70.4412 119.094L70.4886 119.11Z" fill="#0D0C22"/><path d="M67.9304 116.657C67.92 116.553 67.8881 116.453 67.8369 116.362C67.8732 116.456 67.9035 116.553 67.9278 116.652L67.9304 116.657Z" fill="#0D0C22"/><path d="M85.1368 72.7737C81.6195 74.2794 77.628 75.9866 72.4549 75.9866C70.2908 75.9823 68.1373 75.6854 66.0527 75.104L69.6306 111.838C69.7572 113.373 70.4567 114.805 71.59 115.848C72.7233 116.892 74.2076 117.471 75.7482 117.47C75.7482 117.47 80.8212 117.734 82.514 117.734C84.3358 117.734 89.7988 117.47 89.7988 117.47C91.3391 117.47 92.8231 116.891 93.9562 115.848C95.0892 114.804 95.7885 113.373 95.9151 111.838L99.7472 71.2456C98.0347 70.6607 96.3064 70.2721 94.358 70.2721C90.9883 70.2708 88.2733 71.4313 85.1368 72.7737Z" fill="white"/><path d="M54.9844 57.1021L55.045 57.1587L55.0845 57.1824C55.0541 57.1522 55.0205 57.1252 54.9844 57.1021Z" fill="#0D0C22"/><path d="M116.299 53.7119L115.761 50.9943C115.277 48.5559 114.18 46.2519 111.677 45.3706C110.875 45.0887 109.964 44.9675 109.349 44.384C108.734 43.8004 108.552 42.8941 108.41 42.0536C108.147 40.511 107.899 38.9671 107.629 37.4272C107.396 36.1033 107.211 34.616 106.604 33.4015C105.814 31.7706 104.174 30.8169 102.543 30.1859C101.707 29.8739 100.854 29.61 99.9884 29.3955C95.9139 28.3205 91.63 27.9253 87.4382 27.7001C82.407 27.4225 77.3623 27.5061 72.343 27.9504C68.6071 28.2902 64.6723 28.7013 61.1221 29.9935C59.8245 30.4665 58.4875 31.0342 57.5008 32.0367C56.2902 33.2684 55.895 35.1733 56.7789 36.7092C57.4073 37.8 58.4717 38.5706 59.6006 39.0804C61.0711 39.7373 62.6068 40.2371 64.1822 40.5716C68.5689 41.5412 73.1124 41.9219 77.5939 42.0839C82.561 42.2844 87.5362 42.1219 92.4796 41.5978C93.7021 41.4635 94.9224 41.3023 96.1405 41.1144C97.575 40.8944 98.4958 39.0185 98.073 37.7117C97.5671 36.1494 96.2077 35.5434 94.6703 35.7792C94.4438 35.8148 94.2185 35.8477 93.9919 35.8807L93.8286 35.9044C93.3078 35.9702 92.787 36.0317 92.2662 36.0888C91.1904 36.2047 90.112 36.2996 89.0309 36.3733C86.6097 36.5419 84.1818 36.6197 81.7553 36.6236C79.371 36.6236 76.9853 36.5564 74.6062 36.3997C73.5207 36.3285 72.4379 36.2381 71.3577 36.1283C70.8663 36.0769 70.3763 36.0229 69.8862 35.9623L69.4199 35.903L69.3185 35.8886L68.835 35.8187C67.847 35.6699 66.859 35.4986 65.8816 35.2918C65.783 35.2699 65.6947 35.2151 65.6315 35.1363C65.5683 35.0575 65.5338 34.9594 65.5338 34.8584C65.5338 34.7574 65.5683 34.6594 65.6315 34.5806C65.6947 34.5018 65.783 34.4469 65.8816 34.425H65.9C66.7471 34.2445 67.6007 34.0904 68.4569 33.956C68.7424 33.9113 69.0287 33.8673 69.3158 33.8243H69.3237C69.8599 33.7887 70.3987 33.6926 70.9322 33.6293C75.574 33.1465 80.2434 32.9819 84.9077 33.1367C87.1721 33.2025 89.4353 33.3356 91.6892 33.5648C92.174 33.6149 92.6562 33.6676 93.1383 33.7268C93.3227 33.7492 93.5085 33.7756 93.6942 33.798L94.0683 33.852C95.1591 34.0144 96.2441 34.2116 97.3234 34.4435C98.9227 34.7912 100.976 34.9045 101.688 36.6566C101.914 37.2125 102.017 37.8303 102.142 38.4139L102.302 39.1581C102.306 39.1715 102.309 39.1852 102.311 39.199C102.688 40.9554 103.065 42.7118 103.442 44.4683C103.47 44.598 103.471 44.7321 103.444 44.8621C103.418 44.9921 103.365 45.1153 103.289 45.2239C103.213 45.3326 103.115 45.4244 103.002 45.4936C102.889 45.5628 102.762 45.6079 102.631 45.6262H102.62L102.39 45.6578L102.162 45.6881C101.44 45.7821 100.717 45.8699 99.9936 45.9516C98.5683 46.114 97.1408 46.2546 95.711 46.3731C92.87 46.6094 90.0233 46.7644 87.1708 46.8381C85.7174 46.8768 84.2644 46.8948 82.8118 46.8921C77.0301 46.8876 71.2534 46.5516 65.5101 45.8857C64.8883 45.8119 64.2666 45.7329 63.6448 45.6525C64.1269 45.7145 63.2944 45.6051 63.1258 45.5814C62.7306 45.5261 62.3354 45.4686 61.9402 45.4088C60.6136 45.2099 59.295 44.9649 57.9711 44.7502C56.3705 44.4867 54.8398 44.6185 53.3921 45.4088C52.2037 46.0591 51.2419 47.0564 50.6349 48.2674C50.0105 49.5584 49.8248 50.964 49.5455 52.3511C49.2662 53.7383 48.8315 55.2308 48.9962 56.6548C49.3505 59.7281 51.4991 62.2258 54.5895 62.7843C57.4968 63.3112 60.42 63.7381 63.351 64.1016C74.8648 65.5118 86.4968 65.6805 98.0466 64.6049C98.9872 64.517 99.9265 64.4213 100.864 64.3177C101.157 64.2855 101.454 64.3192 101.732 64.4165C102.01 64.5137 102.263 64.6719 102.472 64.8795C102.681 65.0872 102.842 65.339 102.941 65.6165C103.04 65.894 103.076 66.1902 103.046 66.4834L102.753 69.3261C102.164 75.0705 101.575 80.8145 100.986 86.558C100.371 92.5896 99.7521 98.6208 99.1295 104.651C98.9538 106.35 98.7782 108.048 98.6025 109.746C98.4339 111.417 98.4102 113.142 98.0927 114.794C97.5922 117.391 95.8335 118.987 93.2674 119.57C90.9164 120.105 88.5148 120.386 86.1038 120.408C83.431 120.422 80.7594 120.304 78.0866 120.318C75.2333 120.334 71.7384 120.071 69.5358 117.947C67.6007 116.082 67.3333 113.161 67.0698 110.636C66.7185 107.293 66.3703 103.95 66.0252 100.607L64.0887 82.0212L62.8359 69.9953C62.8149 69.7964 62.7938 69.6001 62.774 69.3999C62.6239 67.9654 61.6082 66.5611 60.0077 66.6335C58.6376 66.6941 57.0806 67.8586 57.2413 69.3999L58.17 78.3155L60.0906 96.7581C60.6378 101.997 61.1836 107.236 61.7281 112.476C61.8335 113.48 61.9323 114.487 62.0429 115.49C62.6449 120.976 66.834 123.932 72.0216 124.764C75.0515 125.252 78.1551 125.352 81.2297 125.402C85.1711 125.465 89.1521 125.617 93.029 124.903C98.7738 123.849 103.084 120.013 103.699 114.062C103.875 112.345 104.051 110.626 104.226 108.908C104.81 103.224 105.393 97.5397 105.976 91.855L107.88 73.2807L108.754 64.7682C108.797 64.3461 108.976 63.9492 109.262 63.6363C109.549 63.3234 109.929 63.111 110.345 63.0307C111.988 62.7105 113.558 62.1639 114.727 60.9137C116.587 58.9232 116.957 56.3281 116.299 53.7119ZM54.5052 55.5483C54.5302 55.5364 54.4841 55.7511 54.4644 55.8513C54.4604 55.6998 54.4683 55.5654 54.5052 55.5483ZM54.6646 56.7813C54.6778 56.7721 54.7173 56.8248 54.7581 56.888C54.6962 56.83 54.6567 56.7866 54.6633 56.7813H54.6646ZM54.8214 56.9881C54.878 57.0843 54.9083 57.1449 54.8214 56.9881V56.9881ZM55.1362 57.2437H55.1441C55.1441 57.2529 55.1586 57.2621 55.1639 57.2713C55.1551 57.2612 55.1454 57.2519 55.1349 57.2437H55.1362ZM110.269 56.8616C109.679 57.4228 108.789 57.6837 107.911 57.8141C98.0572 59.2763 88.06 60.0166 78.0984 59.6899C70.9691 59.4462 63.9148 58.6545 56.8566 57.6573C56.165 57.5598 55.4155 57.4334 54.9399 56.9236C54.0441 55.9619 54.4841 54.0254 54.7173 52.8636C54.9307 51.7992 55.3391 50.3804 56.605 50.2289C58.581 49.9971 60.8758 50.8309 62.8307 51.1273C65.1843 51.4865 67.5467 51.7741 69.9179 51.9902C80.0375 52.9123 90.3271 52.7687 100.402 51.4198C102.238 51.173 104.068 50.8863 105.891 50.5596C107.516 50.2684 109.316 49.7218 110.298 51.404C110.971 52.55 111.06 54.0834 110.956 55.3783C110.924 55.9425 110.678 56.4732 110.267 56.8616H110.269Z" fill="#0D0C22"/><path fill-rule="evenodd" clip-rule="evenodd" d="M170.036 84.2397C169.461 85.3378 168.67 86.2942 167.663 87.1057C166.656 87.9178 165.482 88.579 164.139 89.0881C162.797 89.5984 161.446 89.9408 160.088 90.1153C158.729 90.2905 157.41 90.2753 156.133 90.0674C154.854 89.8608 153.766 89.439 152.872 88.8014L153.88 78.3397C154.806 78.0216 155.972 77.6949 157.379 77.3604C158.785 77.0264 160.231 76.787 161.718 76.644C163.205 76.5004 164.61 76.5173 165.937 76.6919C167.263 76.867 168.31 77.2888 169.077 77.9579C169.493 78.3397 169.845 78.7537 170.132 79.1997C170.42 79.6458 170.595 80.1076 170.66 80.5852C170.819 81.9227 170.612 83.1409 170.036 84.2397ZM155.413 61.9545C156.084 61.5406 156.892 61.1739 157.834 60.8551C158.777 60.5376 159.744 60.3139 160.735 60.1867C161.725 60.06 162.692 60.043 163.636 60.1388C164.578 60.2345 165.41 60.497 166.129 60.9267C166.848 61.357 167.383 61.9782 167.735 62.7897C168.086 63.6024 168.182 64.6296 168.022 65.8714C167.895 66.8587 167.502 67.695 166.848 68.3793C166.193 69.0647 165.393 69.6374 164.451 70.0993C163.508 70.5617 162.509 70.9277 161.455 71.1974C160.399 71.4689 159.384 71.6683 158.41 71.795C157.435 71.9229 156.588 72.0029 155.869 72.0338C155.15 72.0659 154.678 72.0816 154.454 72.0816L155.413 61.9545ZM175.214 77.4798C174.703 76.3658 174.016 75.3864 173.153 74.5416C172.29 73.698 171.266 73.0853 170.084 72.7029C170.595 72.2889 171.099 71.6362 171.595 70.7441C172.09 69.8532 172.513 68.8811 172.865 67.8302C173.216 66.7787 173.457 65.7205 173.584 64.6533C173.711 63.5866 173.663 62.6709 173.441 61.906C172.896 59.9958 172.042 58.4988 170.875 57.4158C169.708 56.3334 168.35 55.5849 166.8 55.1704C165.249 54.7577 163.54 54.6692 161.67 54.908C159.8 55.1467 157.89 55.6164 155.941 56.317C155.941 56.1582 155.957 55.991 155.989 55.8158C156.02 55.6413 156.036 55.4576 156.036 55.2661C156.036 54.7886 155.797 54.3752 155.317 54.0243C154.838 53.674 154.287 53.4674 153.664 53.4031C153.04 53.3401 152.433 53.4746 151.841 53.8092C151.25 54.1437 150.842 54.7577 150.619 55.6479C150.363 58.5146 150.107 61.4927 149.852 64.5812C149.596 67.6708 149.324 70.792 149.037 73.9453C148.749 77.0979 148.461 80.227 148.174 83.3318C147.886 86.4372 147.598 89.4226 147.311 92.2886C147.407 93.1486 147.646 93.8177 148.03 94.2953C148.413 94.7734 148.861 95.0601 149.372 95.1553C149.883 95.251 150.419 95.1625 150.978 94.8922C151.537 94.6225 152.025 94.1516 152.441 93.4832C153.719 94.1838 155.158 94.6377 156.756 94.845C158.354 95.0516 159.975 95.0516 161.623 94.845C163.268 94.6377 164.89 94.248 166.488 93.6741C168.086 93.1013 169.541 92.3844 170.851 91.525C172.162 90.665 173.264 89.685 174.16 88.5869C175.054 87.4875 175.646 86.3014 175.933 85.0281C176.221 83.7221 176.301 82.4167 176.173 81.1106C176.045 79.8052 175.725 78.5955 175.214 77.4798Z" fill="#0D0C23"/><path fill-rule="evenodd" clip-rule="evenodd" d="M221.989 102.702C221.814 103.753 221.565 104.86 221.246 106.023C220.926 107.184 220.551 108.244 220.12 109.2C219.688 110.155 219.209 110.926 218.682 111.516C218.154 112.105 217.586 112.352 216.979 112.257C216.5 112.192 216.196 111.89 216.069 111.349C215.94 110.807 215.94 110.138 216.069 109.343C216.196 108.546 216.443 107.646 216.811 106.643C217.179 105.64 217.627 104.644 218.154 103.658C218.682 102.67 219.281 101.723 219.952 100.815C220.623 99.9082 221.326 99.1512 222.061 98.5464C222.221 98.7373 222.293 99.2149 222.277 99.9797C222.26 100.744 222.165 101.652 221.989 102.702ZM238.243 81.9697C237.811 81.4921 237.284 81.2218 236.66 81.1576C236.037 81.0939 235.405 81.4442 234.767 82.2085C234.351 82.9727 233.823 83.7054 233.184 84.406C232.545 85.1072 231.882 85.7436 231.195 86.3169C230.507 86.8896 229.852 87.3841 229.229 87.7975C228.606 88.212 228.118 88.5144 227.767 88.7053C227.639 87.6866 227.566 86.5878 227.551 85.409C227.534 84.2308 227.559 83.0369 227.623 81.8266C227.718 80.1067 227.918 78.3715 228.222 76.6194C228.526 74.868 228.965 73.148 229.541 71.4595C229.541 70.5686 229.332 69.8438 228.917 69.2862C228.501 68.7293 227.998 68.3784 227.407 68.2353C226.815 68.0923 226.209 68.1717 225.585 68.4741C224.962 68.7771 224.427 69.3268 223.979 70.122C223.596 71.1735 223.156 72.3516 222.661 73.6571C222.165 74.9631 221.606 76.2928 220.983 77.6461C220.359 79.0006 219.664 80.3139 218.897 81.5873C218.13 82.8618 217.291 83.9927 216.38 84.9793C215.469 85.9666 214.478 86.7393 213.408 87.2963C212.336 87.8538 211.179 88.1005 209.932 88.0369C209.356 87.8775 208.94 87.4478 208.685 86.7466C208.429 86.0466 208.277 85.1702 208.23 84.1193C208.182 83.0684 208.23 81.9139 208.373 80.6557C208.517 79.3982 208.709 78.1479 208.949 76.9061C209.188 75.6637 209.452 74.4855 209.739 73.371C210.027 72.2565 210.298 71.3165 210.554 70.5523C210.938 69.6292 210.938 68.8559 210.554 68.2353C210.171 67.6141 209.644 67.2008 208.973 66.9929C208.302 66.7863 207.598 66.7947 206.863 67.0172C206.128 67.2402 205.6 67.7335 205.281 68.4977C204.737 69.8044 204.241 71.2686 203.794 72.8928C203.347 74.5171 202.987 76.1976 202.716 77.9328C202.444 79.6691 202.291 81.3891 202.26 83.0927C202.258 83.2036 202.263 83.309 202.263 83.4193C201.566 85.2708 200.902 86.6702 200.271 87.6066C199.456 88.8174 198.536 89.3429 197.514 89.1829C197.065 88.992 196.771 88.5465 196.627 87.8453C196.482 87.1453 196.435 86.2854 196.482 85.2654C196.531 84.2472 196.651 83.0927 196.842 81.8024C197.035 80.5127 197.273 79.1752 197.561 77.7897C197.849 76.4037 198.153 75.0116 198.472 73.6098C198.792 72.2086 199.079 70.8868 199.336 69.6444C199.304 68.5299 198.976 67.6784 198.352 67.0887C197.73 66.5002 196.858 66.2693 195.74 66.396C194.973 66.7147 194.405 67.1293 194.038 67.6384C193.67 68.1474 193.374 68.8008 193.151 69.5965C193.022 70.0111 192.831 70.8389 192.575 72.0813C192.319 73.3225 191.992 74.7486 191.592 76.3564C191.193 77.9655 190.721 79.6449 190.178 81.3963C189.635 83.1478 189.027 84.7333 188.357 86.1496C187.685 87.5666 186.95 88.7053 186.151 89.5653C185.352 90.4247 184.489 90.7756 183.562 90.6162C183.05 90.5205 182.723 89.995 182.579 89.0399C182.435 88.0841 182.412 86.9066 182.507 85.5048C182.603 84.1036 182.795 82.5666 183.082 80.8951C183.37 79.223 183.665 77.6388 183.969 76.1413C184.273 74.6449 184.553 73.3225 184.809 72.1765C185.064 71.0298 185.24 70.2656 185.336 69.8838C185.336 68.9602 185.127 68.2202 184.713 67.662C184.297 67.1056 183.794 66.7547 183.202 66.6111C182.61 66.4681 182.003 66.5475 181.381 66.8499C180.757 67.1529 180.222 67.7026 179.774 68.4977C179.614 69.3577 179.406 70.3535 179.151 71.4838C178.895 72.614 178.648 73.7765 178.408 74.971C178.168 76.1655 177.944 77.3358 177.737 78.4824C177.529 79.6291 177.377 80.6321 177.281 81.4921C177.217 82.1606 177.145 82.9812 177.066 83.9521C176.985 84.9242 176.945 85.9508 176.945 87.0332C176.945 88.1169 177.025 89.1914 177.186 90.258C177.345 91.3253 177.633 92.3047 178.048 93.1956C178.463 94.0877 179.047 94.8198 179.799 95.3931C180.549 95.9664 181.5 96.2846 182.651 96.3489C183.833 96.4119 184.864 96.3252 185.744 96.0858C186.622 95.847 187.421 95.4725 188.141 94.9628C188.86 94.4543 189.515 93.8489 190.107 93.1477C190.697 92.4477 191.281 91.6835 191.856 90.855C192.4 92.0659 193.103 93.0047 193.966 93.6737C194.829 94.3422 195.74 94.741 196.699 94.8677C197.657 94.9943 198.633 94.8604 199.624 94.4616C200.614 94.064 201.509 93.3871 202.308 92.4313C202.835 91.8453 203.331 91.1792 203.797 90.4429C203.995 90.7877 204.205 91.1204 204.442 91.4277C205.225 92.4477 206.288 93.1477 207.631 93.5301C209.069 93.9125 210.474 93.9768 211.849 93.7216C213.223 93.4671 214.534 93.0047 215.78 92.3362C217.027 91.6671 218.185 90.8635 219.257 89.9235C220.327 88.9841 221.262 88.0053 222.061 86.9854C222.029 87.7181 222.013 88.4114 222.013 89.0635C222.013 89.7168 221.997 90.4247 221.966 91.1895C220.367 92.3047 218.857 93.6422 217.435 95.2022C216.012 96.7622 214.765 98.4264 213.695 100.194C212.624 101.961 211.785 103.753 211.179 105.568C210.571 107.384 210.275 109.08 210.291 110.657C210.307 112.233 210.682 113.61 211.418 114.788C212.152 115.967 213.351 116.81 215.013 117.32C216.74 117.862 218.257 117.877 219.569 117.368C220.879 116.858 222.021 116.014 222.996 114.836C223.971 113.658 224.77 112.233 225.394 110.561C226.017 108.889 226.512 107.145 226.88 105.33C227.247 103.515 227.479 101.73 227.575 99.9797C227.671 98.2276 227.671 96.6664 227.575 95.2974C230.324 94.1513 232.577 92.7022 234.335 90.9501C236.093 89.1999 237.547 87.352 238.698 85.409C239.049 84.9314 239.169 84.3581 239.058 83.6896C238.945 83.0206 238.674 82.4472 238.243 81.9697Z" fill="#0D0C23"/><path fill-rule="evenodd" clip-rule="evenodd" d="M298.724 78.9135C298.82 78.1814 298.964 77.4087 299.155 76.5966C299.347 75.7845 299.587 74.996 299.875 74.2318C300.162 73.4676 300.498 72.807 300.882 72.2494C301.265 71.6924 301.673 71.2943 302.104 71.0549C302.536 70.8167 302.974 70.8403 303.423 71.1264C303.902 71.4137 304.197 72.0185 304.31 72.9415C304.421 73.8663 304.31 74.853 303.974 75.9039C303.638 76.9554 303.039 77.942 302.176 78.8657C301.313 79.7899 300.146 80.3941 298.676 80.6808C298.612 80.236 298.628 79.6463 298.724 78.9135ZM315.336 80.8717C314.809 80.7135 314.306 80.6972 313.826 80.8244C313.347 80.9517 313.043 81.2862 312.916 81.8281C312.659 82.8468 312.251 83.8898 311.692 84.9565C311.133 86.0238 310.446 87.0346 309.632 87.9904C308.817 88.9455 307.897 89.7898 306.875 90.5219C305.851 91.2546 304.781 91.78 303.662 92.0982C302.543 92.4491 301.616 92.4885 300.882 92.2176C300.146 91.9479 299.563 91.4855 299.132 90.8328C298.7 90.1801 298.388 89.3916 298.197 88.468C298.005 87.5443 297.893 86.5892 297.861 85.6013C299.683 85.7292 301.305 85.4032 302.728 84.622C304.149 83.8426 305.356 82.8068 306.347 81.5171C307.337 80.2275 308.089 78.7784 308.6 77.1699C309.111 75.5621 309.399 73.9615 309.463 72.3688C309.495 70.8718 309.272 69.6064 308.792 68.5713C308.313 67.5367 307.665 66.7313 306.85 66.1586C306.036 65.5853 305.1 65.2507 304.046 65.1556C302.992 65.0598 301.92 65.2034 300.833 65.5853C299.522 66.0313 298.412 66.7555 297.501 67.7592C296.59 68.7622 295.831 69.9252 295.224 71.2464C294.617 72.5682 294.137 73.993 293.786 75.5215C293.434 77.0505 293.178 78.5554 293.019 80.0366C292.875 81.3656 292.798 82.6365 292.771 83.8632C292.702 84.0189 292.636 84.1686 292.563 84.3353C292.067 85.4668 291.491 86.5734 290.837 87.6558C290.182 88.7389 289.454 89.6467 288.656 90.3788C287.857 91.1116 287.026 91.3661 286.163 91.1431C285.651 91.0164 285.372 90.4261 285.324 89.3758C285.276 88.3243 285.331 87.0189 285.491 85.4583C285.651 83.8983 285.835 82.2093 286.043 80.3941C286.25 78.579 286.354 76.8439 286.354 75.1875C286.354 73.7542 286.082 72.3773 285.539 71.0549C284.995 69.7343 284.252 68.6349 283.31 67.7592C282.367 66.8828 281.272 66.3016 280.026 66.0156C278.779 65.7283 277.437 65.9198 275.999 66.5883C274.56 67.2574 273.417 68.1967 272.571 69.407C271.723 70.6179 270.948 71.8912 270.245 73.2288C269.989 72.2094 269.614 71.2628 269.118 70.3864C268.623 69.5107 268.016 68.7464 267.297 68.0931C266.577 67.441 265.769 66.9313 264.876 66.5646C263.981 66.1992 263.037 66.0156 262.046 66.0156C261.088 66.0156 260.201 66.1992 259.386 66.5646C258.571 66.9313 257.828 67.4004 257.156 67.9737C256.485 68.5476 255.878 69.1919 255.334 69.9088C254.791 70.6252 254.311 71.3343 253.896 72.0343C253.831 71.2064 253.76 70.4822 253.681 69.8603C253.6 69.2398 253.456 68.7143 253.249 68.2846C253.041 67.8543 252.746 67.5283 252.362 67.3052C251.978 67.0828 251.435 66.9707 250.732 66.9707C250.38 66.9707 250.028 67.0422 249.677 67.1852C249.325 67.3289 249.013 67.5283 248.742 67.7828C248.47 68.0386 248.263 68.3482 248.119 68.7143C247.975 69.0804 247.936 69.5028 247.999 69.9803C248.031 70.3312 248.119 70.7525 248.263 71.2464C248.406 71.7403 248.542 72.3858 248.67 73.1809C248.798 73.9773 248.902 74.9409 248.982 76.0712C249.062 77.2021 249.085 78.5875 249.054 80.2275C249.021 81.8681 248.902 83.7862 248.694 85.9837C248.486 88.1813 248.158 90.7291 247.711 93.6267C247.647 94.2957 247.903 94.8376 248.479 95.2515C249.054 95.6648 249.709 95.9036 250.444 95.9678C251.179 96.0315 251.875 95.9036 252.53 95.586C253.185 95.2666 253.561 94.7097 253.656 93.9139C253.752 92.417 253.936 90.8249 254.208 89.1364C254.479 87.4492 254.815 85.7771 255.215 84.1207C255.614 82.465 256.069 80.8887 256.581 79.3911C257.092 77.8942 257.66 76.573 258.283 75.4263C258.907 74.2797 259.554 73.3645 260.225 72.6797C260.896 71.9949 261.599 71.6524 262.335 71.6524C263.229 71.6524 263.924 72.0579 264.42 72.87C264.915 73.6827 265.266 74.7263 265.475 75.999C265.682 77.2736 265.778 78.6675 265.763 80.1796C265.746 81.6923 265.682 83.1492 265.571 84.5504C265.459 85.9522 265.331 87.2019 265.187 88.3007C265.043 89.3995 264.939 90.1564 264.876 90.5697C264.876 91.3025 265.155 91.8831 265.714 92.3134C266.273 92.743 266.896 92.9982 267.584 93.0776C268.272 93.1576 268.918 93.0297 269.526 92.6952C270.133 92.3606 270.485 91.7964 270.581 90.9994C270.9 88.7067 271.34 86.4062 271.899 84.0971C272.458 81.7881 273.098 79.7184 273.817 77.8869C274.536 76.0554 275.335 74.5585 276.214 73.3961C277.093 72.2343 278.028 71.6524 279.019 71.6524C279.53 71.6524 279.922 72.0033 280.193 72.7033C280.465 73.4039 280.601 74.3591 280.601 75.5694C280.601 76.4615 280.529 77.3772 280.386 78.3166C280.241 79.256 280.074 80.2275 279.882 81.2305C279.69 82.2341 279.522 83.2608 279.378 84.3117C279.235 85.3632 279.163 86.4613 279.163 87.608C279.163 88.4043 279.243 89.3279 279.403 90.3788C279.562 91.4291 279.865 92.4255 280.313 93.3642C280.761 94.3042 281.376 95.1 282.16 95.7527C282.943 96.4054 283.941 96.7321 285.155 96.7321C286.978 96.7321 288.591 96.3418 289.998 95.5618C291.404 94.7818 292.611 93.763 293.618 92.5049C293.67 92.4388 293.718 92.3685 293.769 92.3031C293.846 92.4891 293.914 92.6861 294.001 92.863C294.688 94.2642 295.623 95.3466 296.806 96.1115C297.988 96.8757 299.379 97.2975 300.978 97.3775C302.575 97.4563 304.317 97.1618 306.204 96.4933C307.609 95.9836 308.832 95.3466 309.871 94.5824C310.909 93.8182 311.844 92.8867 312.675 91.7879C313.507 90.6891 314.265 89.4231 314.953 87.9904C315.641 86.5565 316.335 84.9171 317.038 83.0692C317.166 82.5608 317.046 82.1068 316.679 81.7081C316.311 81.3105 315.864 81.0317 315.336 80.8717Z" fill="#0D0C23"/><path fill-rule="evenodd" clip-rule="evenodd" d="M341.393 75.5432C341.233 76.4832 341.018 77.5189 340.746 78.6486C340.474 79.7795 340.131 80.9498 339.715 82.1601C339.3 83.3703 338.788 84.4612 338.181 85.4321C337.574 86.4042 336.878 87.1757 336.096 87.7491C335.312 88.3224 334.41 88.5612 333.387 88.4654C332.875 88.4024 332.483 88.0521 332.212 87.4145C331.94 86.7782 331.797 85.9655 331.78 84.9782C331.764 83.9915 331.852 82.9085 332.044 81.7298C332.236 80.5522 332.531 79.3971 332.932 78.2662C333.331 77.1365 333.818 76.0929 334.393 75.1371C334.969 74.182 335.632 73.4414 336.383 72.916C337.134 72.3905 337.958 72.1445 338.852 72.1754C339.747 72.2075 340.706 72.6529 341.729 73.5129C341.664 73.9275 341.553 74.6044 341.393 75.5432ZM358.437 79.1977C357.941 78.9431 357.43 78.888 356.903 79.031C356.376 79.174 356 79.6601 355.777 80.488C355.649 81.3801 355.361 82.4304 354.914 83.6406C354.466 84.8509 353.914 85.9982 353.26 87.08C352.604 88.163 351.853 89.063 351.006 89.7793C350.159 90.4963 349.256 90.823 348.298 90.7581C347.498 90.6951 346.938 90.289 346.62 89.5406C346.299 88.7921 346.132 87.8533 346.116 86.7218C346.099 85.5921 346.212 84.3182 346.451 82.9007C346.691 81.4837 346.979 80.0746 347.314 78.6722C347.65 77.2716 347.994 75.9256 348.346 74.6359C348.697 73.3463 348.984 72.2554 349.209 71.3639C349.464 70.5675 349.384 69.8912 348.969 69.333C348.553 68.7766 348.034 68.3778 347.411 68.1391C346.787 67.9003 346.155 67.8366 345.516 67.9481C344.877 68.0597 344.462 68.4021 344.27 68.9748C342.384 67.3506 340.57 66.4748 338.829 66.3476C337.086 66.2203 335.48 66.6027 334.01 67.4942C332.539 68.3857 331.237 69.6754 330.103 71.3639C328.968 73.0523 328.049 74.8911 327.345 76.8814C326.642 78.8716 326.203 80.9025 326.027 82.9722C325.851 85.0424 325.987 86.9297 326.435 88.6333C326.883 90.3369 327.673 91.7308 328.808 92.8126C329.942 93.8956 331.485 94.4375 333.435 94.4375C334.298 94.4375 335.129 94.2623 335.928 93.912C336.726 93.5611 337.462 93.1472 338.133 92.6696C338.804 92.192 339.395 91.6902 339.908 91.1648C340.418 90.6393 340.818 90.2018 341.106 89.8509C341.329 90.9975 341.697 91.9696 342.209 92.7654C342.719 93.5611 343.303 94.215 343.958 94.7235C344.613 95.2326 345.301 95.6071 346.02 95.8465C346.739 96.0853 347.435 96.2047 348.105 96.2047C349.608 96.2047 351.013 95.695 352.325 94.6756C353.635 93.6575 354.81 92.4066 355.849 90.926C356.887 89.4448 357.743 87.8848 358.413 86.2442C359.085 84.6043 359.532 83.1473 359.756 81.8728C359.98 81.3952 359.939 80.894 359.636 80.3686C359.332 79.8431 358.933 79.4534 358.437 79.1977Z" fill="#0D0C23"/><path fill-rule="evenodd" clip-rule="evenodd" d="M444.738 105.571C444.467 106.653 444.043 107.57 443.467 108.318C442.892 109.066 442.173 109.456 441.31 109.489C440.767 109.52 440.351 109.233 440.063 108.629C439.776 108.023 439.576 107.243 439.464 106.288C439.352 105.332 439.304 104.265 439.32 103.087C439.336 101.909 439.384 100.746 439.464 99.5996C439.543 98.4536 439.64 97.3857 439.752 96.3991C439.863 95.4112 439.951 94.6482 440.015 94.1064C441.102 94.2336 442.006 94.7027 442.724 95.5154C443.443 96.3275 443.995 97.2906 444.378 98.4057C444.762 99.5202 444.985 100.723 445.05 102.012C445.113 103.302 445.009 104.488 444.738 105.571ZM427.382 105.571C427.111 106.653 426.687 107.57 426.112 108.318C425.537 109.066 424.817 109.456 423.954 109.489C423.411 109.52 422.996 109.233 422.708 108.629C422.42 108.023 422.22 107.243 422.109 106.288C421.996 105.332 421.948 104.265 421.965 103.087C421.98 101.909 422.028 100.746 422.109 99.5996C422.188 98.4536 422.284 97.3857 422.396 96.3991C422.508 95.4112 422.595 94.6482 422.66 94.1064C423.746 94.2336 424.65 94.7027 425.368 95.5154C426.088 96.3275 426.639 97.2906 427.023 98.4057C427.407 99.5202 427.63 100.723 427.694 102.012C427.757 103.302 427.653 104.488 427.382 105.571ZM409.572 78.4375C409.539 79.2011 409.467 79.8781 409.355 80.4672C409.243 81.0575 409.092 81.4308 408.9 81.5902C408.548 81.3987 408.116 80.906 407.605 80.109C407.094 79.3133 406.695 78.4127 406.406 77.4096C406.119 76.4066 406.03 75.42 406.143 74.4479C406.254 73.477 406.758 72.7212 407.653 72.1788C408.004 71.9879 408.308 72.0594 408.564 72.394C408.82 72.7285 409.027 73.2139 409.188 73.8509C409.347 74.4885 409.458 75.2206 409.523 76.0485C409.587 76.8769 409.603 77.6727 409.572 78.4375ZM405.328 87.9677C404.832 88.4925 404.28 88.9464 403.674 89.3289C403.066 89.7113 402.443 89.9979 401.804 90.1889C401.164 90.3804 400.589 90.4276 400.078 90.3319C398.64 90.0458 397.537 89.424 396.77 88.4689C396.003 87.5137 395.515 86.3913 395.308 85.1017C395.1 83.8114 395.123 82.4338 395.38 80.969C395.635 79.5042 396.066 78.143 396.674 76.8848C397.281 75.6266 398.017 74.5436 398.879 73.6364C399.742 72.7285 400.685 72.1637 401.708 71.94C401.324 73.5642 401.197 75.2448 401.324 76.98C401.452 78.7157 401.868 80.3478 402.571 81.8762C403.018 82.8011 403.554 83.6441 404.177 84.4083C404.801 85.1732 405.56 85.8259 406.455 86.3671C406.199 86.9089 405.823 87.4422 405.328 87.9677ZM458.378 78.9151C458.474 78.183 458.617 77.4096 458.81 76.5975C459.001 75.786 459.241 74.9976 459.528 74.2333C459.816 73.4685 460.152 72.8079 460.536 72.2509C460.92 71.694 461.326 71.2952 461.758 71.0564C462.19 70.8176 462.629 70.8413 463.076 71.1279C463.556 71.4152 463.851 72.02 463.963 72.943C464.075 73.8673 463.963 74.8539 463.628 75.9054C463.292 76.9563 462.693 77.9436 461.83 78.8666C460.968 79.7914 459.8 80.3957 458.33 80.6823C458.266 80.2369 458.282 79.6478 458.378 78.9151ZM477.7 78.9151C477.796 78.183 477.939 77.4096 478.131 76.5975C478.323 75.786 478.563 74.9976 478.851 74.2333C479.138 73.4685 479.473 72.8079 479.857 72.2509C480.241 71.694 480.649 71.2952 481.08 71.0564C481.512 70.8176 481.951 70.8413 482.398 71.1279C482.878 71.4152 483.173 72.02 483.285 72.943C483.397 73.8673 483.285 74.8539 482.95 75.9054C482.614 76.9563 482.015 77.9436 481.152 78.8666C480.289 79.7914 479.122 80.3957 477.652 80.6823C477.588 80.2369 477.604 79.6478 477.7 78.9151ZM495.655 81.7096C495.287 81.312 494.84 81.0332 494.313 80.8732C493.785 80.7144 493.282 80.6987 492.802 80.826C492.323 80.9532 492.018 81.2878 491.891 81.829C491.635 82.8484 491.228 83.8914 490.669 84.9574C490.109 86.0253 489.422 87.0362 488.607 87.9913C487.792 88.9464 486.873 89.7913 485.851 90.5234C484.827 91.2561 483.757 91.7816 482.639 92.0991C481.519 92.4506 480.592 92.49 479.857 92.2191C479.122 91.9488 478.539 91.487 478.107 90.8343C477.676 90.181 477.365 89.3931 477.172 88.4689C476.981 87.5459 476.868 86.5907 476.837 85.6029C478.659 85.7307 480.281 85.4047 481.703 84.6235C483.125 83.8435 484.332 82.8077 485.324 81.5181C486.314 80.229 487.065 78.7799 487.576 77.1715C488.087 75.563 488.375 73.963 488.44 72.3703C488.471 70.8734 488.247 69.6073 487.768 68.5722C487.289 67.5377 486.642 66.7328 485.827 66.1601C485.011 65.5862 484.077 65.2522 483.021 65.1565C481.967 65.0607 480.896 65.205 479.809 65.5862C478.498 66.0328 477.388 66.7571 476.478 67.7601C475.567 68.7637 474.807 69.9267 474.2 71.2473C473.592 72.5697 473.113 73.9939 472.761 75.523C472.409 77.0515 472.154 78.5569 471.995 80.0375C471.839 81.4744 471.755 82.8496 471.736 84.1659C471.615 84.4283 471.486 84.692 471.347 84.9574C470.787 86.0253 470.1 87.0362 469.285 87.9913C468.471 88.9464 467.551 89.7913 466.529 90.5234C465.506 91.2561 464.435 91.7816 463.317 92.0991C462.197 92.4506 461.271 92.49 460.536 92.2191C459.8 91.9488 459.217 91.487 458.786 90.8343C458.355 90.181 458.043 89.3931 457.851 88.4689C457.659 87.5459 457.547 86.5907 457.515 85.6029C459.337 85.7307 460.959 85.4047 462.382 84.6235C463.803 83.8435 465.01 82.8077 466.001 81.5181C466.992 80.229 467.743 78.7799 468.254 77.1715C468.765 75.563 469.054 73.963 469.117 72.3703C469.149 70.8734 468.926 69.6073 468.447 68.5722C467.967 67.5377 467.319 66.7328 466.504 66.1601C465.689 65.5862 464.755 65.2522 463.7 65.1565C462.645 65.0607 461.574 65.205 460.488 65.5862C459.176 66.0328 458.066 66.7571 457.156 67.7601C456.245 68.7637 455.485 69.9267 454.878 71.2473C454.271 72.5697 453.792 73.9939 453.44 75.523C453.088 77.0515 452.832 78.5569 452.673 80.0375C452.582 80.8726 452.522 81.6823 452.477 82.4774C452.168 82.7393 451.867 83.0029 451.546 83.2617C450.444 84.1538 449.284 84.9574 448.07 85.6744C446.855 86.3913 445.592 86.9804 444.283 87.4422C442.971 87.904 441.629 88.1828 440.255 88.278L443.228 56.5578C443.42 55.8887 443.324 55.3003 442.94 54.7906C442.557 54.2809 442.061 53.9306 441.454 53.7397C440.847 53.5482 440.199 53.5645 439.512 53.787C438.824 54.0106 438.258 54.5203 437.81 55.3154C437.586 56.5263 437.354 58.182 437.115 60.2838C436.875 62.3856 436.635 64.6789 436.396 67.1631C436.156 69.6473 435.916 72.2109 435.677 74.8539C435.437 77.4981 435.229 79.966 435.053 82.2587C435.045 82.3605 435.039 82.4526 435.031 82.5532C434.751 82.7896 434.48 83.0277 434.19 83.2617C433.088 84.1538 431.928 84.9574 430.714 85.6744C429.499 86.3913 428.237 86.9804 426.927 87.4422C425.616 87.904 424.273 88.1828 422.899 88.278L425.872 56.5578C426.064 55.8887 425.968 55.3003 425.585 54.7906C425.201 54.2809 424.705 53.9306 424.098 53.7397C423.491 53.5482 422.843 53.5645 422.156 53.787C421.469 54.0106 420.902 54.5203 420.454 55.3154C420.23 56.5263 419.999 58.182 419.76 60.2838C419.519 62.3856 419.28 64.6789 419.04 67.1631C418.8 69.6473 418.561 72.2109 418.321 74.8539C418.082 77.4981 417.873 79.966 417.698 82.2587C417.694 82.3047 417.691 82.3465 417.687 82.3926C417.185 82.6247 416.638 82.8284 416.043 82.9993C415.436 83.175 414.749 83.2786 413.982 83.3102C414.11 82.7362 414.213 82.0993 414.293 81.3987C414.373 80.6987 414.438 79.966 414.486 79.2011C414.534 78.4375 414.549 77.6727 414.534 76.9084C414.517 76.1436 414.477 75.4436 414.414 74.806C414.253 73.4376 413.958 72.1394 413.527 70.9128C413.095 69.6873 412.512 68.6607 411.777 67.8316C411.041 67.0037 410.123 66.4462 409.019 66.1601C407.917 65.8734 406.63 65.9686 405.161 66.4462C402.986 66.1601 401.029 66.3595 399.287 67.0437C397.545 67.7292 396.034 68.7237 394.756 70.0291C393.478 71.3358 392.431 72.8715 391.616 74.6394C390.801 76.4066 390.257 78.2224 389.986 80.0848C389.871 80.8744 389.815 81.6605 389.798 82.4447C389.303 83.4544 388.761 84.3368 388.164 85.0774C387.317 86.1283 386.438 86.9883 385.527 87.6568C384.616 88.3258 383.713 88.8355 382.819 89.1858C381.923 89.5367 381.124 89.7755 380.421 89.9022C379.59 90.0616 378.791 90.0779 378.024 89.9501C377.257 89.8234 376.553 89.4567 375.915 88.8513C375.403 88.4058 375.011 87.6889 374.74 86.7016C374.468 85.7144 374.309 84.5926 374.261 83.3338C374.213 82.0756 374.261 80.7617 374.404 79.3926C374.548 78.0236 374.795 76.7254 375.147 75.4994C375.499 74.2733 375.945 73.1746 376.49 72.2024C377.032 71.2322 377.672 70.5388 378.408 70.1249C378.822 70.1891 379.079 70.4352 379.175 70.8649C379.271 71.2952 379.294 71.8049 379.246 72.394C379.199 72.9836 379.127 73.5885 379.031 74.2091C378.935 74.8303 378.887 75.3485 378.887 75.7618C379.047 76.6218 379.358 77.2909 379.822 77.7684C380.285 78.246 380.805 78.5254 381.38 78.6042C381.955 78.6842 382.522 78.549 383.083 78.1981C383.641 77.8484 384.096 77.2909 384.449 76.526C384.48 76.5581 384.528 76.5739 384.592 76.5739L385.264 70.5073C385.455 69.6788 385.327 68.9467 384.88 68.3098C384.432 67.6728 383.841 67.3062 383.106 67.211C382.179 65.8734 380.924 65.165 379.342 65.085C377.76 65.0056 376.138 65.5231 374.476 66.6377C373.453 67.371 372.55 68.3813 371.767 69.671C370.983 70.9613 370.345 72.394 369.85 73.9703C369.353 75.5466 369.002 77.2115 368.795 78.963C368.587 80.7144 368.547 82.4187 368.674 84.0738C368.802 85.7307 369.098 87.2913 369.562 88.7555C370.025 90.221 370.672 91.447 371.504 92.4337C372.207 93.2937 373.005 93.9233 373.9 94.3215C374.795 94.7197 375.73 94.9658 376.705 95.0615C377.68 95.1567 378.647 95.1167 379.606 94.9421C380.565 94.7676 381.476 94.5209 382.339 94.2015C383.457 93.7882 384.609 93.2621 385.791 92.6252C386.973 91.9888 388.108 91.224 389.195 90.3319C389.767 89.8628 390.317 89.3513 390.849 88.8028C391.091 89.4016 391.362 89.981 391.688 90.5234C392.551 91.9561 393.717 93.1191 395.188 94.0106C396.657 94.9021 398.464 95.3312 400.605 95.3003C402.907 95.2682 405.032 94.6876 406.982 93.5567C408.932 92.427 410.53 90.7616 411.777 88.5646C413.644 88.5646 415.481 88.258 417.287 87.6489C417.272 87.8416 417.256 88.0446 417.242 88.2307C417.115 89.9186 417.05 91.0646 417.05 91.67C417.019 92.7209 416.947 94.0185 416.835 95.5627C416.723 97.1075 416.651 98.7318 416.619 100.435C416.588 102.139 416.651 103.859 416.811 105.595C416.971 107.33 417.306 108.907 417.818 110.325C418.328 111.741 419.055 112.944 419.999 113.932C420.941 114.918 422.18 115.508 423.715 115.699C425.345 115.921 426.751 115.635 427.934 114.839C429.116 114.042 430.075 112.952 430.811 111.567C431.546 110.181 432.064 108.581 432.369 106.766C432.672 104.95 432.76 103.127 432.633 101.295C432.504 99.4639 432.168 97.7366 431.625 96.113C431.082 94.4882 430.33 93.1506 429.372 92.0991C429.948 91.9409 430.634 91.6385 431.434 91.1919C432.232 90.7464 433.055 90.2446 433.903 89.687C434.111 89.5501 434.316 89.4058 434.524 89.2652C434.446 90.3937 434.406 91.1985 434.406 91.67C434.375 92.7209 434.303 94.0185 434.19 95.5627C434.079 97.1075 434.007 98.7318 433.975 100.435C433.943 102.139 434.007 103.859 434.167 105.595C434.326 107.33 434.662 108.907 435.173 110.325C435.684 111.741 436.412 112.944 437.354 113.932C438.297 114.918 439.536 115.508 441.071 115.699C442.7 115.921 444.106 115.635 445.289 114.839C446.472 114.042 447.431 112.952 448.166 111.567C448.901 110.181 449.42 108.581 449.724 106.766C450.028 104.95 450.115 103.127 449.988 101.295C449.86 99.4639 449.524 97.7366 448.982 96.113C448.437 94.4882 447.687 93.1506 446.727 92.0991C447.303 91.9409 447.99 91.6385 448.789 91.1919C449.588 90.7464 450.411 90.2446 451.259 89.687C451.699 89.3974 452.136 89.0986 452.573 88.7913C452.737 90.3488 453.091 91.7149 453.655 92.864C454.343 94.2658 455.277 95.3482 456.46 96.113C457.642 96.8766 459.033 97.299 460.632 97.3784C462.23 97.4572 463.971 97.1633 465.858 96.4942C467.264 95.9851 468.486 95.3482 469.525 94.5839C470.563 93.8191 471.498 92.8876 472.33 91.7894C472.378 91.7258 472.423 91.6567 472.47 91.5925C472.618 92.0385 472.782 92.467 472.977 92.864C473.665 94.2658 474.6 95.3482 475.782 96.113C476.964 96.8766 478.355 97.299 479.953 97.3784C481.551 97.4572 483.293 97.1633 485.179 96.4942C486.586 95.9851 487.808 95.3482 488.847 94.5839C489.885 93.8191 490.82 92.8876 491.652 91.7894C492.483 90.6901 493.241 89.424 493.929 87.9913C494.616 86.558 495.311 84.9186 496.015 83.0708C496.142 82.5617 496.022 82.1078 495.655 81.7096Z" fill="#0D0C23"/></svg>`;
+
+    // ---------- small helpers ----------
+    const $ = id => document.getElementById(id);
+    const clampInt = (v, min, max, def) => {
+        const n = parseInt(v, 10);
+        return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+    };
+    const debounce = (fn, ms) => {
+        let t = 0;
+        const d = (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+        d.flush = (...args) => { clearTimeout(t); fn(...args); };
+        return d;
+    };
+    const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const normalize = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const squeeze = s => s.replace(/[^a-z0-9]+/g, '');
+    const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const makeOption = (text, value) => {
+        const opt = document.createElement('option');
+        opt.textContent = text;
+        opt.value = value;
+        return opt;
+    };
+    const isTypingTarget = el => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const prefersLight = matchMedia('(prefers-color-scheme: light)');
+
+    // ---------- storage (userscript storage, localStorage fallback) ----------
+    const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+    const store = {
+        get(key, fallback) {
             try {
-                localStorage.removeItem(`${SCRIPT_ID}-filters`);
-            } catch (_) {}
-
-            syncCategorySelectToLocation();
-
-            const stopBtn = document.getElementById('f-stop-loading');
-            const loadBtn = document.getElementById('f-loadall');
-
-            if (stopBtn) {
-                stopBtn.style.display = 'none';
-                stopBtn.disabled = false;
+                if (hasGM) {
+                    const v = GM_getValue(key);
+                    return v === undefined ? fallback : v;
+                }
+                const raw = localStorage.getItem(`rlsbb-sp-${key}`);
+                return raw == null ? fallback : JSON.parse(raw);
+            } catch (_) {
+                return fallback;
             }
-            if (loadBtn) loadBtn.disabled = false;
+        },
+        set(key, value) {
+            try {
+                if (hasGM) GM_setValue(key, value);
+                else localStorage.setItem(`rlsbb-sp-${key}`, JSON.stringify(value));
+            } catch (_) { /* storage full or blocked: settings simply do not persist */ }
+        },
+    };
 
-            abortController = null;
-            isLoadingPages = false;
-            isStoppingNow = false;
+    function loadSettings() {
+        const saved = store.get('settings', null);
+        const s = { ...DEFAULTS, ...(saved && typeof saved === 'object' ? saved : {}) };
+        if (!['auto', 'dark', 'light'].includes(s.theme)) s.theme = DEFAULTS.theme;
+        if (!/^#[0-9a-f]{6}$/i.test(s.accent)) s.accent = DEFAULTS.accent;
+        s.maxPages = clampInt(s.maxPages, 0, 9999, DEFAULTS.maxPages);
+        s.concurrency = clampInt(s.concurrency, 1, 6, DEFAULTS.concurrency);
+        if (typeof s.keywords !== 'string') s.keywords = DEFAULTS.keywords;
+        return s;
+    }
 
-            setStatus('');
+    let settings = loadSettings();
 
-            const searchStatus = document.getElementById('f-search-status');
-            if (searchStatus) {
-                searchStatus.textContent = '';
-                searchStatus.style.display = 'none';
+    function setSetting(key, value) {
+        if (settings[key] === value) return;
+        settings[key] = value;
+        store.set('settings', settings);
+        applySettings();
+    }
+
+    // ---------- runtime state ----------
+    const state = {
+        bar: null,
+        grid: null,          // container the bar sits above
+        listParent: null,    // element that directly holds the release cards
+        items: [],
+        itemsDirty: true,
+        nativePagerHTML: '',
+        baseUrl: '',
+        run: null,           // active page scan: { controller, promise, loaded, total }
+        seen: new Set(),
+        orderCounter: 0,
+        groupSig: '',
+        sortSig: '',
+        observer: null,
+        hlSig: '',
+        hlRegex: null,
+        hlWant: '',
+    };
+    const metaCache = new WeakMap();
+
+    // ---------- URLs and categories ----------
+    function homeUrl() {
+        // search.rlsbb.xx has its own subdomain; categories live on the main domain.
+        return `${location.protocol}//${location.host.replace(/^search\./, '')}/`;
+    }
+
+    function currentCategoryUrl() {
+        const p = location.pathname;
+        for (const [, slug] of CATEGORIES) {
+            if (slug && p.startsWith(`/${slug}`)) return homeUrl() + slug;
+        }
+        const isFront = p === '/' || /^\/page\/\d+\/?$/.test(p);
+        return isFront && !location.hostname.startsWith('search.') && !location.search ? homeUrl() : '';
+    }
+
+    function baseListingUrl() {
+        const url = new URL(location.href);
+        url.pathname = url.pathname.replace(/\/page\/\d+\/?$/, '/');
+        if (!url.pathname.endsWith('/')) url.pathname += '/';
+        url.searchParams.delete('paged');
+        url.hash = '';
+        return url.toString();
+    }
+
+    function pageUrl(n) {
+        const base = new URL(state.baseUrl || baseListingUrl());
+        if (n > 1) base.pathname = `${base.pathname}page/${n}/`;
+        return base.toString();
+    }
+
+    // ---------- finding releases ----------
+    function findPostItems(scope) {
+        const out = [];
+        for (const node of scope.querySelectorAll(POST_SEL)) {
+            if (node.closest(`#${BAR_ID}`)) continue;
+            if (node.querySelector(POST_SEL)) continue; // a wrapper around other posts: keep the inner ones
+            if (!node.querySelector(TITLE_SEL) && !node.querySelector('a[rel="bookmark"]') && !node.textContent.trim()) continue;
+            out.push(node);
+        }
+        return out;
+    }
+
+    function pickResultsGrid(doc, items = findPostItems(doc)) {
+        if (!items.length) return null;
+        const need = Math.min(2, items.length);
+        for (const sel of GRID_CANDIDATES) {
+            for (const node of doc.querySelectorAll(sel)) {
+                let count = 0;
+                for (const item of items) if (node.contains(item) && ++count >= need) return node;
             }
+        }
+        return items[0].parentElement;
+    }
 
-            applyFilters(container);
-            styleVisibleResults(container);
-            hideNativePagination();
-            renderCustomPagination();
-            updateEmptyState(container, findPostItems(container).some(item => item.style.display !== 'none'));
-        } finally {
-            setTimeout(() => {
-                resumeObserver();
-            }, 50);
-            clearInProgress = false;
+    function extractItems(doc) {
+        const all = findPostItems(doc);
+        const grid = pickResultsGrid(doc, all);
+        return grid ? all.filter(item => grid.contains(item)) : [];
+    }
+
+    function getItems() {
+        if (state.itemsDirty && state.grid) {
+            state.items = findPostItems(state.grid);
+            state.itemsDirty = false;
+            for (const item of state.items) processItem(item);
+        }
+        return state.items;
+    }
+
+    function markDirty() {
+        state.itemsDirty = true;
+    }
+
+    // Visible text with a space between every text node, so "1080p</a><b>2.1 GB" never fuses into one word.
+    function collectText(el) {
+        const parts = [];
+        // A plain function filter (not an { acceptNode } object) also works from Firefox's userscript sandbox.
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, n => (n.nodeType === 1
+            ? (SKIP_TEXT_TAGS.has(n.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP)
+            : NodeFilter.FILTER_ACCEPT));
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const t = n.nodeValue.trim();
+            if (t) parts.push(t);
+        }
+        return parts.join(' ');
+    }
+
+    function parseSize(norm) {
+        const m = norm.match(/(\d+(?:[.,]\d+)?)\s*(tb|gb|gib|mb|mib)\b/);
+        if (!m) return null;
+        const value = parseFloat(m[1].replace(/,(?=\d{3}\b)/, '').replace(',', '.'));
+        if (!Number.isFinite(value)) return null;
+        const unit = m[2];
+        return unit === 'tb' ? value * 1024 : unit.startsWith('m') ? value / 1024 : value;
+    }
+
+    function parseRating(norm) {
+        const m = norm.match(/(\d{1,2}(?:\.\d+)?)\s*\/\s*10\b/) || norm.match(/imdb[^0-9]{0,12}(\d{1,2}(?:\.\d+)?)/);
+        const v = m ? parseFloat(m[1]) : NaN;
+        return Number.isFinite(v) && v <= 10 ? v : null;
+    }
+
+    function parseResolutions(norm) {
+        const found = new Set();
+        if (/\b(2160p|4k|uhd)\b/.test(norm)) found.add('2160p');
+        for (const r of RESOLUTIONS.slice(1)) if (new RegExp(`\\b${r}\\b`).test(norm)) found.add(r);
+        return found;
+    }
+
+    function parseGroup(title) {
+        const clean = title.replace(/\(\s*[\d.,]+\s*(?:tb|gb|mb)\s*\)/i, '').trim();
+        const m = clean.match(/-\s*([A-Za-z0-9_]+)\s*$/);
+        return m ? m[1] : '';
+    }
+
+    // One identity per release, used to drop duplicates across scanned pages.
+    function itemKey(node, titleEl = node.querySelector(TITLE_SEL)) {
+        return titleEl?.href || node.querySelector('a[rel="bookmark"]')?.href || (titleEl?.textContent || node.textContent || '').trim().slice(0, 300);
+    }
+
+    function getMeta(item) {
+        let m = metaCache.get(item);
+        if (m) return m;
+        const titleEl = item.querySelector(TITLE_SEL);
+        const title = (titleEl?.textContent || '').trim();
+        const text = collectText(item);
+        const norm = normalize(text);
+        m = {
+            key: itemKey(item, titleEl),
+            title,
+            titleNorm: normalize(title),
+            norm,
+            squeezed: squeeze(norm),
+            dv: /\b(dolby[\s.]*vision|dovi|dv)\b/.test(norm),
+            hdr: /\b(hdr10\+?|hdr|hlg)\b/.test(norm),
+            rating: parseRating(norm),
+            size: parseSize(norm),
+            res: parseResolutions(norm),
+            group: title ? parseGroup(title) : '',
+            order: state.orderCounter++,
+            hlSig: '',
+        };
+        metaCache.set(item, m);
+        return m;
+    }
+
+    // Runs once per card: cache its details and highlight host words.
+    function processItem(item) {
+        const m = getMeta(item);
+        if (!item.classList.contains('fsp-item')) {
+            item.classList.add('fsp-item');
+            item.style.removeProperty('display'); // v1 hid cards inline
+        }
+        if (m.hlSig !== state.hlSig) highlightItem(item, m);
+    }
+
+    // ---------- host keyword highlighting ----------
+    function buildHighlightRegex() {
+        const words = settings.keywords.split(/[,\n]/).map(w => w.trim()).filter(Boolean);
+        state.hlRegex = settings.highlight && words.length
+            ? new RegExp(`\\b(?:${words.map(escapeRegExp).join('|')})\\b`, 'i')
+            : null;
+        state.hlSig = state.hlRegex ? state.hlRegex.source : 'off';
+    }
+
+    function highlightItem(item, m = getMeta(item)) {
+        const re = state.hlRegex;
+        for (const el of item.querySelectorAll('a, strong, b, span')) {
+            const text = el.textContent;
+            // Short labels only, and never a pill inside a pill.
+            const on = !!re && text.length <= 60 && re.test(text) && !el.parentElement?.closest('.fsp-kw');
+            el.classList.toggle('fsp-kw', on);
+        }
+        m.hlSig = state.hlSig;
+    }
+
+    function rehighlightAll() {
+        buildHighlightRegex();
+        for (const item of state.bar ? getItems() : findPostItems(document)) highlightItem(item);
+        state.observer?.takeRecords();
+    }
+
+    // ---------- search ----------
+    // Plain words: one loose phrase (separators ignored), like v1. "quoted text": an extra phrase that
+    // must also appear. -word or -"quoted text": hide releases that contain it as a whole word.
+    function compileSearch(raw) {
+        const q = normalize(raw).trim();
+        if (!q) return null;
+        const loose = [];
+        const phrases = [];
+        const exclude = [];
+        for (const m of q.matchAll(/(-?)"([^"]*)"?|(\S+)/g)) {
+            const neg = m[1] === '-' || (m[3] && m[3].startsWith('-') && m[3].length > 1);
+            const term = m[2] ?? (neg ? m[3].slice(1) : m[3]);
+            const tokens = term.split(/[^a-z0-9]+/).filter(Boolean);
+            if (!tokens.length) continue;
+            if (neg) exclude.push(new RegExp(`(?:^|[^a-z0-9])${tokens.map(escapeRegExp).join('[^a-z0-9]*')}(?![a-z0-9])`));
+            else if (m[2] !== undefined) phrases.push(tokens.join(''));
+            else loose.push(...tokens);
+        }
+        if (loose.length) phrases.unshift(loose.join(''));
+        return phrases.length || exclude.length ? { phrases, exclude } : null;
+    }
+
+    function matchesSearch(m, s) {
+        for (const p of s.phrases) if (!m.squeezed.includes(p)) return false;
+        for (const re of s.exclude) if (re.test(m.norm)) return false;
+        return true;
+    }
+
+    // ---------- filtering ----------
+    function readFilters() {
+        const val = id => $(id)?.value ?? '';
+        const num = id => {
+            const n = parseFloat(val(id));
+            return Number.isFinite(n) && n > 0 ? n : null;
+        };
+        return {
+            dv: !!$('f-dv')?.checked,
+            hdr: !!$('f-hdr')?.checked,
+            res: val('f-res'),
+            minRating: num('f-rating'),
+            minSize: num('f-minsize'),
+            maxSize: num('f-maxsize'),
+            group: val('f-group').toLowerCase(),
+            sort: val('f-sort') || 'default',
+            searchRaw: val('f-search').trim(),
+            search: compileSearch(val('f-search')),
+        };
+    }
+
+    function passesBase(m, f) {
+        if (f.dv && !m.dv) return false;
+        if (f.hdr && !m.hdr) return false;
+        if (f.res && !m.res.has(f.res)) return false;
+        if (f.minRating !== null) {
+            if (m.rating === null ? settings.hideUnrated : m.rating < f.minRating) return false;
+        }
+        if (f.minSize !== null || f.maxSize !== null) {
+            if (m.size === null) {
+                if (settings.hideUnsized) return false;
+            } else {
+                if (f.minSize !== null && m.size < f.minSize) return false;
+                if (f.maxSize !== null && m.size > f.maxSize) return false;
+            }
+        }
+        return true;
+    }
+
+    function applyFilters({ save = true } = {}) {
+        if (!state.bar) return;
+        syncChips();
+        const f = readFilters();
+        const items = getItems();
+        const groups = new Map(); // lowercase -> { name, count }, faceted on every other filter
+        let visible = 0;
+
+        for (const item of items) {
+            const m = getMeta(item);
+            const ok = passesBase(m, f) && (!f.search || matchesSearch(m, f.search));
+            if (ok && m.group) {
+                const k = m.group.toLowerCase();
+                const g = groups.get(k);
+                if (g) g.count++;
+                else groups.set(k, { name: m.group, count: 1 });
+            }
+            const show = ok && (!f.group || m.group.toLowerCase() === f.group);
+            item.classList.toggle('fsp-hidden', !show);
+            item.classList.toggle('fsp-match', show && !!f.search);
+            if (show) visible++;
+        }
+
+        updateGroupOptions(groups, f.group);
+        applySort(items, f.sort);
+        updateCounts(visible, items.length, f);
+        const empty = $('fs-empty-state');
+        if (empty) empty.hidden = visible > 0 || items.length === 0;
+        if (save) saveFiltersSoon();
+        state.observer?.takeRecords();
+    }
+
+    const refreshSoon = debounce(() => applyFilters(), 90);
+
+    function updateGroupOptions(groups, selected) {
+        const select = $('f-group');
+        if (!select) return;
+        const list = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+        if (selected && !groups.has(selected)) list.unshift([selected, { name: select.selectedOptions[0]?.dataset.name || selected, count: 0 }]);
+        const sig = list.map(([k, g]) => `${k}:${g.count}`).join('|');
+        if (sig === state.groupSig) return;
+        state.groupSig = sig;
+        const frag = document.createDocumentFragment();
+        frag.append(makeOption(`All release groups${list.length ? ` (${list.length})` : ''}`, ''));
+        for (const [k, g] of list) {
+            const opt = makeOption(`${g.name} (${g.count})`, k);
+            opt.dataset.name = g.name;
+            frag.append(opt);
+        }
+        select.replaceChildren(frag);
+        select.value = selected;
+    }
+
+    const SORTERS = {
+        rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1),
+        'size-desc': (a, b) => (b.size ?? -1) - (a.size ?? -1),
+        'size-asc': (a, b) => (a.size ?? Infinity) - (b.size ?? Infinity),
+        title: (a, b) => a.titleNorm.localeCompare(b.titleNorm),
+    };
+
+    function applySort(items, sort) {
+        const sig = `${sort}:${items.length}:${state.orderCounter}`;
+        if (sig === state.sortSig || (sort === 'default' && !state.sortSig)) return;
+        state.sortSig = sort === 'default' ? '' : sig;
+        if (!items.length) return;
+        const parent = items[0].parentElement;
+        if (!items.every(i => i.parentElement === parent)) return; // cards spread over several containers: leave them be
+        const cmp = SORTERS[sort];
+        const sorted = [...items].sort((a, b) => {
+            const ma = getMeta(a);
+            const mb = getMeta(b);
+            return (cmp ? cmp(ma, mb) : 0) || ma.order - mb.order;
+        });
+        if (sorted.every((item, i) => item === items[i])) return;
+        const anchor = items[items.length - 1].nextSibling;
+        const frag = document.createDocumentFragment();
+        frag.append(...sorted);
+        parent.insertBefore(frag, anchor);
+        state.items = sorted;
+    }
+
+    function updateCounts(visible, total, f) {
+        const count = $('fsp-count');
+        if (count) {
+            count.textContent = !total ? '' : visible === total ? plural(total, 'release') : `${visible.toLocaleString()} of ${total.toLocaleString()}`;
+            count.classList.toggle('fsp-filtered', visible !== total);
+        }
+        const ss = $('f-search-status');
+        if (ss) {
+            ss.textContent = f.search
+                ? `${plural(visible, 'match', 'matches')} for “${f.searchRaw}”${state.run ? ' · scanning more pages…' : ''}`
+                : '';
+            ss.hidden = !f.search;
+        }
+        syncStatusRow();
+    }
+
+    // ---------- saving filters ----------
+    function collectFilterValues() {
+        const data = {};
+        for (const id of FILTER_IDS) {
+            const el = $(id);
+            if (el) data[id] = el.type === 'checkbox' ? el.checked : el.value;
+        }
+        return data;
+    }
+
+    const saveFiltersSoon = debounce(() => {
+        if (settings.rememberFilters) store.set('filters', collectFilterValues());
+    }, 400);
+
+    function restoreFilters() {
+        if (!settings.rememberFilters) return;
+        let data = store.get('filters', null);
+        if (!data) {
+            try { data = JSON.parse(localStorage.getItem(LEGACY_FILTERS_KEY) || 'null'); } catch (_) { data = null; }
+        }
+        if (!data || typeof data !== 'object') return;
+        for (const id of FILTER_IDS) {
+            const el = $(id);
+            if (!el || !(id in data)) continue;
+            if (el.type === 'checkbox') el.checked = !!data[id];
+            else if (id === 'f-group' && data[id]) {
+                // Groups are built from the page; keep the saved one selectable until it is.
+                const opt = makeOption(data[id], String(data[id]).toLowerCase());
+                opt.dataset.name = data[id];
+                el.append(opt);
+                el.value = opt.value;
+            } else el.value = data[id] ?? '';
         }
     }
 
-    function extractMaxPages(doc = document) {
+    // ---------- pagination ----------
+    function extractMaxPages(doc) {
         let max = 1;
-
-        const pageLinks = doc.querySelectorAll('.wp-pagenavi a, .pagination a, .nav-links a, a.page-numbers, .paging-navigation a, a.last');
-        for (const link of pageLinks) {
+        for (const link of doc.querySelectorAll('.wp-pagenavi a, .pagination a, .nav-links a, a.page-numbers, .paging-navigation a, a.last')) {
             const href = link.getAttribute('href') || '';
-            const hrefMatch = href.match(/\/page\/(\d+)\/?/i) || href.match(/[?&]paged=(\d+)/i);
-            if (hrefMatch) {
-                const parsed = parseInt(hrefMatch[1], 10);
-                if (!isNaN(parsed) && parsed > max) {
-                    max = parsed;
-                }
-            }
+            const m = href.match(/\/page\/(\d+)\/?/i) || href.match(/[?&]paged=(\d+)/i);
+            if (m) max = Math.max(max, parseInt(m[1], 10) || 1);
         }
-
-        const pageElements = doc.querySelectorAll('.wp-pagenavi, .wp-pagenavi span, .pagination, .pages, .page-numbers, span.page-numbers');
-        for (const el of pageElements) {
+        for (const el of doc.querySelectorAll('.wp-pagenavi .pages, .pages, span.page-numbers, .wp-pagenavi span')) {
             const text = (el.textContent || '').trim();
-            const ofMatch = text.match(/of\s+([0-9,]+)/i);
-            if (ofMatch) {
-                const parsed = parseInt(ofMatch[1].replace(/,/g, ''), 10);
-                if (!isNaN(parsed) && parsed > max) {
-                    max = parsed;
-                }
-            }
-            
-            const numMatch = text.match(/^[0-9,]+$/);
-            if (numMatch) {
-                const parsed = parseInt(numMatch[0].replace(/,/g, ''), 10);
-                if (!isNaN(parsed) && parsed > max) {
-                    max = parsed;
-                }
-            }
+            const m = text.match(/of\s+([0-9,]+)/i) || text.match(/^([0-9,]+)$/);
+            if (m) max = Math.max(max, parseInt(m[1].replace(/,/g, ''), 10) || 1);
         }
-
         return max;
     }
 
-
-    async function resetResultsToFirstPage(container, signal, runId) {
-        const itemGrid = getActiveResultsGrid(container);
-        const firstPageUrl = buildPageUrl(1);
-
-        setStatus('Loading First Page....');
-
-        const res = await fetch(firstPageUrl, {
-            credentials: 'same-origin',
-            signal,
-            cache: 'no-store'
-        });
-
-        if (!res.ok || signal.aborted || runId !== searchRunId) return { success: false, maxPages: 1 };
-
-        const html = await res.text();
-        if (signal.aborted || runId !== searchRunId) return { success: false, maxPages: 1 };
-
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        
-        const maxPages = extractMaxPages(doc);
-
-        const nativePager = findNativePaginationElement(doc);
-        if (nativePager) nativePaginationHTML = nativePager.outerHTML;
-
-        doc.querySelectorAll('.wp-pagenavi, .pagination, .nav-links, .navigation.pagination, .page-numbers, .paging-navigation')
-            .forEach(el => el.remove());
-
-        const sourceGrid = pickResultsGrid(doc);
-        const fetchedItems = findPostItems(sourceGrid);
-        if (!fetchedItems.length) return { success: false, maxPages: 1 };
-
-        const fragment = document.createDocumentFragment();
-        seenReleaseLinks.clear();
-
-        for (const node of fetchedItems) {
-            const clone = document.importNode(node, true);
-            clone.removeAttribute('style');
-            fragment.appendChild(clone);
-
-            const key = getItemKey(clone);
-            if (key) seenReleaseLinks.add(key);
-        }
-
-        pauseObserver();
-        await new Promise(resolve => {
-            requestAnimationFrame(() => {
-                itemGrid.innerHTML = '';
-                itemGrid.appendChild(fragment);
-                resolve();
-            });
-        });
-        resumeObserver();
-
-        resultsGrid = itemGrid;
-        hideNativePagination();
-        renderCustomPagination();
-        applyFilters(container);
-        syncCategorySelectToLocation();
-
-        return { success: true, maxPages };
+    function hasNextLink(doc) {
+        return !!doc.querySelector('a.next, a.nextpostslink, a[rel="next"], .nav-previous a');
     }
 
-    async function loadAllPages(container) {
-        const runId = ++searchRunId;
-        const localToken = ++activeLoadToken;
+    function renderPagination() {
+        const host = $('f-custom-pagination');
+        if (!host) return;
+        host.replaceChildren();
+        if (!state.nativePagerHTML) return;
+        const tpl = document.createElement('template');
+        tpl.innerHTML = state.nativePagerHTML;
+        const source = tpl.content.firstElementChild;
+        if (!source) return;
+        const wrap = document.createElement('nav');
+        wrap.className = 'fsp-pages';
+        wrap.setAttribute('aria-label', 'Pages');
+        for (const node of source.querySelectorAll('a, span')) {
+            if (node.querySelector('a, span')) continue; // containers, not page buttons
+            const raw = (node.textContent || '').trim();
+            if (!raw) continue;
+            const isLink = node.tagName === 'A';
+            const isCurrent = /current|active/i.test(node.className) || node.getAttribute('aria-current') === 'page';
+            let label = raw;
+            let title = '';
+            if (/^(«\s*)?prev(ious)?(\s+page)?$|^«$|^‹$/i.test(raw) || node.classList.contains('prev') || node.classList.contains('previouspostslink')) { label = '←'; title = 'Previous page'; }
+            else if (/^next(\s+page)?(\s*»)?$|^»$|^›$/i.test(raw) || node.classList.contains('next') || node.classList.contains('nextpostslink')) { label = '→'; title = 'Next page'; }
+            else if (!isLink && !isCurrent && !/^\d[\d,]*$|^…$|^\.\.\.$/.test(raw)) continue; // "Page 1 of 9" and the like
+            const el = document.createElement(isLink ? 'a' : 'span');
+            if (isLink) el.href = node.getAttribute('href');
+            el.textContent = label;
+            if (title) { el.title = title; el.setAttribute('aria-label', title); }
+            if (isCurrent) { el.className = 'fsp-current'; el.setAttribute('aria-current', 'page'); }
+            else if (!isLink) el.className = 'fsp-gap';
+            wrap.append(el);
+        }
+        if (wrap.children.length) host.append(wrap);
+    }
 
-        showProgress();
-        abortController = new AbortController();
-        const { signal } = abortController;
-
-        let loaded = 0;
-        let stopReason = 'complete';
-        let totalSearchPages = 1;
-
-        try {
-            baseListingUrl = getBaseListingUrl();
-            resultsGrid = getActiveResultsGrid(container);
-
-            const firstPageResult = await resetResultsToFirstPage(container, signal, runId);
-            if (!firstPageResult || !firstPageResult.success) {
-                stopReason = signal.aborted ? 'stopped' : 'complete';
-                return;
+    // ---------- page scanning ----------
+    async function fetchDoc(url, signal, pageNum) {
+        let lastError;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const res = await fetch(url, { credentials: 'same-origin', signal, cache: 'no-cache' });
+                if (!res.ok) return null;
+                // Out-of-range pages are often redirected back to page 1 or the last page.
+                if (pageNum > 1 && res.redirected && !new RegExp(`/page/${pageNum}/?(?:[?#]|$)`).test(res.url)) return null;
+                return new DOMParser().parseFromString(await res.text(), 'text/html');
+            } catch (e) {
+                if (signal.aborted) throw e;
+                lastError = e;
+                await sleep(600);
             }
+        }
+        throw lastError;
+    }
 
-            totalSearchPages = firstPageResult.maxPages || 1;
-            loaded = 1;
-            updateProgress(loaded, totalSearchPages);
+    function importItem(node) {
+        const clone = document.importNode(node, true);
+        clone.querySelectorAll('script, noscript').forEach(s => s.remove());
+        clone.removeAttribute('style');
+        for (const img of clone.querySelectorAll('img')) {
+            // The site's lazy-loader never sees cards we add, so promote its data-* sources ourselves.
+            const src = img.dataset.src || img.dataset.lazySrc || img.dataset.original || img.getAttribute('data-lazy');
+            if (src && (!img.getAttribute('src') || img.getAttribute('src').startsWith('data:'))) img.src = src;
+            const srcset = img.dataset.srcset || img.dataset.lazySrcset;
+            if (srcset && !img.getAttribute('srcset')) img.srcset = srcset;
+            if (!img.hasAttribute('loading')) img.loading = 'lazy';
+            img.decoding = 'async';
+        }
+        if (settings.animations && !reducedMotion.matches) clone.classList.add('fsp-new');
+        return clone;
+    }
 
-            const firstState = applyFilters(container);
-            if (getFilterValues().search) {
-                setStatus(`${firstState.searchMatches} Result(s) Found So Far — Scanned ${loaded} Page(s)`);
-            } else {
-                setStatus(`${loaded} Page(s) Loaded`);
-            }
+    function buildFragment(nodes) {
+        const frag = document.createDocumentFragment();
+        let added = 0;
+        for (const node of nodes) {
+            const key = itemKey(node);
+            if (!key || state.seen.has(key)) continue;
+            state.seen.add(key);
+            frag.append(importItem(node));
+            added++;
+        }
+        return { frag, added };
+    }
 
-            for (let p = 2; ; p++) {
-                if (signal.aborted || runId !== searchRunId || localToken !== activeLoadToken) {
-                    stopReason = 'stopped';
-                    break;
-                }
+    function replaceItems(nodes) {
+        const old = getItems();
+        state.seen.clear();
+        const { frag, added } = buildFragment(nodes);
+        const anchor = old[0];
+        if (anchor) {
+            state.listParent = anchor.parentElement;
+            anchor.before(frag);
+        } else {
+            state.listParent.append(frag);
+        }
+        for (const node of old) node.remove();
+        state.sortSig = '';
+        markDirty();
+        state.observer?.takeRecords();
+        return added;
+    }
 
-                setStatus(`Searching Page ${p} For Results....`);
+    function appendItems(nodes) {
+        const { frag, added } = buildFragment(nodes);
+        if (!added) return 0;
+        const items = getItems();
+        const last = items[items.length - 1];
+        if (last) last.after(frag);
+        else state.listParent.append(frag);
+        markDirty();
+        state.observer?.takeRecords();
+        return added;
+    }
 
-                const url = buildPageUrl(p);
-                const res = await fetch(url, {
-                    credentials: 'same-origin',
-                    signal,
-                    cache: 'no-store'
-                });
+    function setStatus(text, tone = '') {
+        const el = $('f-load-status');
+        if (!el) return;
+        el.textContent = text;
+        el.dataset.tone = tone;
+        syncStatusRow();
+    }
 
-                if (!res.ok) {
-                    stopReason = 'complete';
-                    break;
-                }
+    function syncStatusRow() {
+        const row = state.bar?.querySelector('.fsp-status-row');
+        if (row) row.hidden = !$('f-load-status')?.textContent && !!$('f-search-status')?.hidden;
+    }
 
-                const html = await res.text();
-                if (signal.aborted || runId !== searchRunId || localToken !== activeLoadToken) {
-                    stopReason = 'stopped';
-                    break;
-                }
+    function setProgress(fraction) {
+        const wrap = $('f-progress-wrap');
+        const bar = $('f-progress-bar');
+        if (!wrap || !bar) return;
+        if (fraction === null) {
+            wrap.hidden = true;
+            bar.style.width = '0%';
+            return;
+        }
+        wrap.hidden = false;
+        bar.style.width = `${Math.max(2, Math.min(100, fraction * 100))}%`;
+    }
 
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                doc.querySelectorAll('.wp-pagenavi, .pagination, .nav-links, .navigation.pagination, .page-numbers, .paging-navigation')
-                    .forEach(el => el.remove());
+    function setScanningUI(on) {
+        const stop = $('f-stop-loading');
+        const go = $('f-loadall');
+        if (stop) stop.hidden = !on;
+        if (go) {
+            go.disabled = on;
+            go.classList.toggle('fsp-busy', on);
+        }
+        state.bar?.classList.toggle('fsp-scanning', on);
+    }
 
-                const sourceGrid = pickResultsGrid(doc);
-                const fetchedItems = findPostItems(sourceGrid);
-                if (!fetchedItems.length) {
-                    stopReason = 'complete';
-                    break;
-                }
+    function startScan() {
+        if (state.run || !state.bar) return state.run?.promise;
+        const controller = new AbortController();
+        const { signal } = controller;
+        const run = { controller, loaded: 0, total: 1, failed: 0, promise: null };
+        state.run = run;
+        setScanningUI(true);
+        setStatus('Loading page 1…', 'busy');
+        setProgress(0.02);
 
-                const itemGrid = getActiveResultsGrid(container);
-                const fragment = document.createDocumentFragment();
-                let newItemsCount = 0;
+        const report = () => {
+            const totalText = run.total >= UNBOUNDED_PAGE_CAP ? '?' : run.total.toLocaleString();
+            setStatus(`Scanned ${run.loaded.toLocaleString()} of ${totalText} pages · ${plural(getItems().length, 'release')}`, 'busy');
+            setProgress(run.total >= UNBOUNDED_PAGE_CAP ? Math.min(0.95, run.loaded / 40) : run.loaded / run.total);
+        };
 
-                for (const node of fetchedItems) {
-                    const key = getItemKey(node);
-                    if (!key || seenReleaseLinks.has(key)) continue;
+        run.promise = (async () => {
+            let outcome = 'done';
+            try {
+                state.baseUrl = baseListingUrl();
+                const first = await fetchDoc(pageUrl(1), signal, 1);
+                if (!first) { outcome = 'error'; return; }
+                const firstItems = extractItems(first);
+                if (!firstItems.length) { outcome = 'empty'; return; }
 
-                    const clone = document.importNode(node, true);
-                    clone.removeAttribute('style');
-                    fragment.appendChild(clone);
-                    seenReleaseLinks.add(key);
-                    newItemsCount++;
-                }
+                const pager = first.querySelector(PAGER_SEL);
+                if (pager) state.nativePagerHTML = pager.outerHTML;
+                const found = extractMaxPages(first);
+                const known = found > 1 || !hasNextLink(first);
+                let endPage = known ? found : UNBOUNDED_PAGE_CAP;
+                if (settings.maxPages > 0) endPage = Math.min(endPage, settings.maxPages);
+                run.total = endPage;
 
-                if (newItemsCount === 0) continue;
+                replaceItems(firstItems);
+                run.loaded = 1;
+                renderPagination();
+                applyFilters({ save: false });
+                report();
+                if (state.bar.getBoundingClientRect().top < 0) state.bar.scrollIntoView({ behavior: settings.animations ? 'smooth' : 'auto', block: 'start' });
 
-                pauseObserver();
-                await new Promise(resolve => {
-                    requestAnimationFrame(() => {
-                        itemGrid.appendChild(fragment);
-                        resolve();
-                    });
-                });
-                resumeObserver();
-
-                resultsGrid = itemGrid;
-                loaded++;
-                updateProgress(loaded, Math.max(totalSearchPages, loaded));
-
-                const state = applyFilters(container);
-                if (getFilterValues().search) {
-                    setStatus(`${state.searchMatches} Result(s) Found So Far — Scanned ${loaded} Page(s)`);
-                } else {
-                    setStatus(`${loaded} Page(s) Loaded`);
-                }
-
-                await new Promise(r => setTimeout(r, 60));
-            }
-        } catch (e) {
-            if (e.name === 'AbortError' || signal.aborted) {
-                stopReason = 'stopped';
-            } else {
-                console.error(`${SCRIPT_NAME}: load pages error`, e);
-                stopReason = 'error';
-            }
-        } finally {
-            const wasStopping = isStoppingNow;
-
-            finishStopUI();
-
-            const finalState = applyFilters(container);
-            queueUIRefresh(container);
-
-            if (!clearInProgress) {
-                if (stopReason === 'stopped' || wasStopping) {
-                    setStatus(
-                        getFilterValues().search
-                            ? `${finalState.searchMatches} Result(s) Found`
-                            : (loaded > 0 ? `Stopped — ${loaded} Page(s) Loaded` : 'Search Stopped')
-                    );
-                } else if (stopReason === 'error') {
-                    setStatus('Error Loading Pages');
-                } else {
-                    setStatus(
-                        getFilterValues().search
-                            ? `${finalState.searchMatches} Result(s) Found`
-                            : (loaded > 0 ? `${loaded} Page(s) Loaded` : 'No More Pages To Load')
-                    );
-                }
-            }
-
-            if (pendingClearAfterStop && !clearInProgress) {
-                setTimeout(() => {
-                    if (rootContainer && !isLoadingPages && !abortController && !isStoppingNow) {
-                        pendingClearAfterStop = false;
-                        clearFilters(rootContainer);
+                // Fetch in parallel, insert strictly in page order.
+                const done = new Map();
+                let nextToFetch = 2;
+                let nextToAppend = 2;
+                const flush = () => {
+                    let changed = false;
+                    while (done.has(nextToAppend) && nextToAppend <= endPage) {
+                        const nodes = done.get(nextToAppend);
+                        done.delete(nextToAppend);
+                        // An empty page, or one with nothing new (a redirect to page 1), is the end.
+                        if (!nodes || !nodes.length || !appendItems(nodes)) { endPage = nextToAppend - 1; break; }
+                        nextToAppend++;
+                        run.loaded++;
+                        changed = true;
                     }
-                }, 40);
-            }
-
-            setTimeout(() => {
-                const t = document.getElementById('f-load-status')?.textContent || '';
-                if (
-                    t === 'Error Loading Pages' ||
-                    t === 'Search Stopped' ||
-                    t === 'Stopping Search....' ||
-                    t.startsWith('Stopped —') ||
-                    t.endsWith('Page(s) Loaded') ||
-                    t.endsWith('Result(s) Found') ||
-                    t === 'No More Pages To Load'
-                ) {
-                    setStatus('');
+                    run.total = Math.min(run.total, Math.max(endPage, run.loaded));
+                    if (changed) { report(); refreshSoon(); }
+                };
+                const worker = async () => {
+                    while (!signal.aborted) {
+                        const p = nextToFetch++;
+                        if (p > endPage) return;
+                        let nodes = null;
+                        try {
+                            const doc = await fetchDoc(pageUrl(p), signal, p);
+                            nodes = doc ? extractItems(doc) : [];
+                        } catch (e) {
+                            if (signal.aborted) return;
+                            run.failed++;
+                            nodes = [];
+                        }
+                        done.set(p, nodes);
+                        flush();
+                    }
+                };
+                const workers = Math.max(0, Math.min(settings.concurrency, endPage - 1));
+                await Promise.all(Array.from({ length: workers }, worker));
+                if (signal.aborted) outcome = 'stopped';
+            } catch (e) {
+                if (signal.aborted || e?.name === 'AbortError') outcome = 'stopped';
+                else {
+                    console.error(`${SCRIPT_NAME}: page scan failed`, e);
+                    outcome = 'error';
                 }
-            }, 2500);
-        }
+            } finally {
+                state.run = null;
+                setScanningUI(false);
+                refreshSoon.flush();
+                setProgress(null);
+                const releases = plural(getItems().length, 'release');
+                const pages = plural(run.loaded, 'page');
+                const messages = {
+                    done: [`Scanned ${pages} · ${releases}${run.failed ? ` · ${plural(run.failed, 'page')} failed to load` : ''}`, run.failed ? 'warn' : 'done'],
+                    stopped: [`Stopped after ${pages} · ${releases}`, 'warn'],
+                    error: ['Could not load the listing. Check your connection and try again.', 'error'],
+                    empty: ['No releases found on this listing.', 'warn'],
+                };
+                setStatus(...messages[outcome]);
+            }
+        })();
+        return run.promise;
     }
 
-    const INPUT_STYLE = `
-        background: #1a1f26;
-        color: #f3f4f6;
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 8px;
-        padding: 5px 10px;
-        font-size: 13px;
-        outline: none;
-        transition: border-color 0.2s;
-        height: 32px;
-        box-sizing: border-box;
-    `;
+    function stopScan() {
+        state.run?.controller.abort();
+        return state.run?.promise;
+    }
 
-    function createBar() {
-        const bar = document.createElement('div');
-        bar.id = `${SCRIPT_ID}-bar`;
+    async function clearFilters() {
+        if (state.run) await stopScan();
+        for (const id of FILTER_IDS) {
+            const el = $(id);
+            if (!el) continue;
+            if (el.type === 'checkbox') el.checked = false;
+            else el.value = id === 'f-sort' ? 'default' : '';
+        }
+        store.set('filters', null);
+        try { localStorage.removeItem(LEGACY_FILTERS_KEY); } catch (_) { /* ignore */ }
+        syncSearchClear();
+        setStatus('');
+        applyFilters({ save: false });
+    }
+
+    // ---------- styles ----------
+    function injectStyles() {
+        if ($('rlsbb-search-plus-styles')) return;
+        const style = document.createElement('style');
+        style.id = 'rlsbb-search-plus-styles';
+        style.textContent = `
+html[data-fsp-theme] {
+    --fsp-a: var(--fsp-accent, #ff7a00);
+    --fsp-a-soft: color-mix(in srgb, var(--fsp-a) 14%, transparent);
+    --fsp-a-edge: color-mix(in srgb, var(--fsp-a) 45%, transparent);
+    --fsp-a-hi: color-mix(in srgb, var(--fsp-a) 78%, #fff);
+    --fsp-bg: #0e1116; --fsp-panel: #151a21; --fsp-field: #1a2029; --fsp-field-hover: #212833;
+    --fsp-edge: rgba(255,255,255,.09); --fsp-edge-strong: rgba(255,255,255,.16);
+    --fsp-text: #f3f4f6; --fsp-muted: #8f98a6; --fsp-danger: #f87171; --fsp-warn: #f5a524; --fsp-ok: #4ade80;
+    --fsp-shadow: 0 10px 30px rgba(0,0,0,.35);
+    --fsp-a-text: var(--fsp-a-hi);
+}
+html[data-fsp-theme="light"] {
+    --fsp-bg: #ffffff; --fsp-panel: #f5f6f8; --fsp-field: #ffffff; --fsp-field-hover: #f3f4f6;
+    --fsp-edge: rgba(15,23,42,.11); --fsp-edge-strong: rgba(15,23,42,.2);
+    --fsp-text: #111827; --fsp-muted: #5f6877; --fsp-danger: #dc2626; --fsp-warn: #b45309; --fsp-ok: #15803d;
+    --fsp-shadow: 0 8px 26px rgba(15,23,42,.10);
+    --fsp-a-text: color-mix(in srgb, var(--fsp-a) 80%, #000);
+}
+
+#${BAR_ID} {
+    position: relative; z-index: 999; clear: both; width: 100%; max-width: 100%;
+    box-sizing: border-box; margin: 0 0 24px; padding: 16px 18px 18px;
+    border-radius: 18px; border: 1px solid var(--fsp-edge);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--fsp-a) 5%, var(--fsp-bg)) 0%, var(--fsp-bg) 120px);
+    color: var(--fsp-text); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left;
+    box-shadow: var(--fsp-shadow);
+    transition: box-shadow .25s ease, border-color .25s ease;
+}
+html.fsp-glow #${BAR_ID} {
+    border-color: color-mix(in srgb, var(--fsp-a) 22%, var(--fsp-edge));
+    box-shadow: var(--fsp-shadow), 0 0 0 1px color-mix(in srgb, var(--fsp-a) 8%, transparent) inset, 0 0 28px color-mix(in srgb, var(--fsp-a) 16%, transparent);
+}
+html.fsp-glow #${BAR_ID}:hover { box-shadow: var(--fsp-shadow), 0 0 0 1px color-mix(in srgb, var(--fsp-a) 14%, transparent) inset, 0 0 40px color-mix(in srgb, var(--fsp-a) 26%, transparent); }
+html.fsp-anim #${BAR_ID} { animation: fsp-rise .35s ease-out both; }
+#${BAR_ID} *, #${BAR_ID} *::before, #${BAR_ID} *::after { box-sizing: border-box; }
+#${BAR_ID} [hidden], .fsp-empty[hidden] { display: none !important; }
+#${BAR_ID} svg { display: block; flex: none; }
+
+@keyframes fsp-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes fsp-flow { to { background-position: 200% 50%; } }
+@keyframes fsp-shimmer { from { background-position: 0 0; } to { background-position: 40px 0; } }
+@keyframes fsp-spin { to { transform: rotate(360deg); } }
+@keyframes fsp-beat { 0%,100% { transform: scale(1); } 30% { transform: scale(1.2); } 60% { transform: scale(.95); } }
+
+/* header */
+#${BAR_ID} .fsp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#${BAR_ID} .fsp-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#${BAR_ID} .fsp-logo {
+    width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff;
+    background: linear-gradient(135deg, var(--fsp-a-hi), var(--fsp-a));
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--fsp-a) 35%, transparent);
+}
+#${BAR_ID} .fsp-logo svg { width: 18px; height: 18px; }
+#${BAR_ID} .fsp-title {
+    font-size: 22px; font-weight: 850; letter-spacing: .2px; white-space: nowrap;
+    background: linear-gradient(90deg, var(--fsp-a), var(--fsp-a-hi), color-mix(in srgb, var(--fsp-a) 45%, #ffd166), var(--fsp-a-hi), var(--fsp-a));
+    background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+html[data-fsp-theme="light"] #${BAR_ID} .fsp-title { background-image: linear-gradient(90deg, var(--fsp-a-text), var(--fsp-a), #e11d48, var(--fsp-a), var(--fsp-a-text)); }
+html.fsp-anim #${BAR_ID} .fsp-title { animation: fsp-flow 5s linear infinite; }
+#${BAR_ID} .fsp-count {
+    font-size: 11px; font-weight: 700; color: var(--fsp-muted); padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--fsp-edge); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+#${BAR_ID} .fsp-count:empty { display: none; }
+#${BAR_ID} .fsp-count.fsp-filtered { color: var(--fsp-a-text); border-color: var(--fsp-a-edge); background: var(--fsp-a-soft); }
+#${BAR_ID} .fsp-head-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+
+#${BAR_ID} .fsp-icon {
+    width: 34px; height: 34px; padding: 0; margin: 0; display: grid; place-items: center; cursor: pointer;
+    border-radius: 10px; border: 1px solid var(--fsp-edge); background: var(--fsp-field); color: var(--fsp-muted);
+    transition: color .15s, border-color .15s, background .15s, transform .15s;
+}
+#${BAR_ID} .fsp-icon svg { width: 17px; height: 17px; transition: transform .35s ease; }
+#${BAR_ID} .fsp-icon:hover { color: var(--fsp-text); border-color: var(--fsp-a-edge); background: var(--fsp-field-hover); }
+#${BAR_ID} .fsp-icon:active { transform: scale(.94); }
+html.fsp-anim #${BAR_ID} #fsp-settings-btn:hover svg { transform: rotate(75deg); }
+#${BAR_ID} #fsp-support-btn { color: #ff4d6d; }
+#${BAR_ID} #fsp-support-btn:hover { border-color: rgba(255,77,109,.5); background: rgba(255,77,109,.1); }
+html.fsp-anim #${BAR_ID} #fsp-support-btn:hover svg { animation: fsp-beat .8s ease-in-out; }
+#${BAR_ID} #fsp-collapse[aria-expanded="false"] svg { transform: rotate(-90deg); }
+
+/* fields */
+#${BAR_ID} .fsp-field, #${BAR_ID} .fsp-search input {
+    height: 34px; margin: 0; padding: 0 10px; border-radius: 10px; border: 1px solid var(--fsp-edge);
+    background: var(--fsp-field); color: var(--fsp-text); font: inherit; font-size: 13px; outline: none; box-shadow: none;
+    transition: border-color .15s, box-shadow .15s, background .15s; min-width: 0;
+}
+#${BAR_ID} select.fsp-field { cursor: pointer; padding-right: 8px; }
+#${BAR_ID} .fsp-field:hover { border-color: var(--fsp-edge-strong); }
+#${BAR_ID} .fsp-field:focus, #${BAR_ID} .fsp-search:focus-within {
+    border-color: var(--fsp-a); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fsp-a) 22%, transparent);
+}
+#${BAR_ID} .fsp-field::placeholder, #${BAR_ID} .fsp-search input::placeholder { color: var(--fsp-muted); opacity: .85; }
+#${BAR_ID} input[type=number] { -moz-appearance: textfield; }
+#${BAR_ID} input[type=number]::-webkit-inner-spin-button, #${BAR_ID} input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#${BAR_ID} option { background: var(--fsp-field); color: var(--fsp-text); }
+#${BAR_ID} .fsp-cat { width: 150px; font-weight: 600; }
+#${BAR_ID} :focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 2px; }
+#${BAR_ID} .fsp-field:focus-visible, #${BAR_ID} .fsp-search input:focus-visible { outline: none; }
+
+/* body */
+#${BAR_ID} .fsp-body { margin-top: 14px; }
+#${BAR_ID}.fsp-collapsed .fsp-body { display: none; }
+#${BAR_ID} .fsp-tip {
+    display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; padding: 10px 10px 10px 12px;
+    border-radius: 12px; background: var(--fsp-a-soft); border: 1px solid var(--fsp-a-edge); font-size: 12.5px; color: var(--fsp-text);
+}
+#${BAR_ID} .fsp-tip > svg { width: 16px; height: 16px; margin-top: 1px; color: var(--fsp-a-text); }
+#${BAR_ID} .fsp-tip span { flex: 1; }
+#${BAR_ID} .fsp-label {
+    display: flex; align-items: center; gap: 8px; margin: 0 0 9px; font-size: 11px; font-weight: 750;
+    letter-spacing: .08em; text-transform: uppercase; color: var(--fsp-muted);
+}
+#${BAR_ID} .fsp-label::after { content: ""; flex: 1; height: 1px; background: var(--fsp-edge); }
+#${BAR_ID} .fsp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#${BAR_ID} .fsp-row + .fsp-row { margin-top: 10px; }
+
+#${BAR_ID} .fsp-chip {
+    position: relative; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; margin: 0;
+    border-radius: 999px; border: 1px solid var(--fsp-edge); background: var(--fsp-field); color: var(--fsp-muted);
+    font-weight: 650; cursor: pointer; user-select: none; white-space: nowrap; transition: all .15s;
+}
+#${BAR_ID} .fsp-chip input { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; margin: 0; }
+#${BAR_ID} .fsp-chip::before {
+    content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; opacity: .6; transition: all .15s;
+}
+#${BAR_ID} .fsp-chip:hover { color: var(--fsp-text); border-color: var(--fsp-edge-strong); }
+#${BAR_ID} .fsp-chip.fsp-on { color: var(--fsp-a-text); border-color: var(--fsp-a-edge); background: var(--fsp-a-soft); }
+#${BAR_ID} .fsp-chip.fsp-on::before { opacity: 1; background: var(--fsp-a); border-color: var(--fsp-a); box-shadow: inset 0 0 0 2px var(--fsp-bg); }
+#${BAR_ID} .fsp-chip:has(input:focus-visible) { outline: 2px solid var(--fsp-a); outline-offset: 2px; }
+
+#${BAR_ID} #f-res { width: 140px; }
+#${BAR_ID} #f-rating { width: 112px; }
+#${BAR_ID} .fsp-pair { display: inline-flex; align-items: center; gap: 4px; }
+#${BAR_ID} .fsp-pair .fsp-field { width: 84px; }
+#${BAR_ID} .fsp-pair span { color: var(--fsp-muted); }
+#${BAR_ID} #f-group { flex: 1 1 170px; max-width: 260px; }
+#${BAR_ID} #f-sort { width: 140px; }
+
+#${BAR_ID} .fsp-search { position: relative; flex: 1 1 320px; display: flex; align-items: center; min-width: 220px; border-radius: 10px; }
+#${BAR_ID} .fsp-search > svg { position: absolute; left: 11px; width: 15px; height: 15px; color: var(--fsp-muted); pointer-events: none; }
+#${BAR_ID} .fsp-search input { width: 100%; height: 38px; padding: 0 64px 0 34px; font-size: 14px; }
+#${BAR_ID} .fsp-search input:focus { border-color: var(--fsp-a); }
+#${BAR_ID} .fsp-search-end { position: absolute; right: 7px; display: flex; align-items: center; gap: 4px; }
+#${BAR_ID} kbd, .fsp-empty kbd {
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 6px; border-radius: 6px;
+    border: 1px solid var(--fsp-edge-strong); background: var(--fsp-panel); color: var(--fsp-muted);
+}
+#${BAR_ID} .fsp-search:focus-within kbd { display: none; }
+#${BAR_ID} .fsp-x {
+    width: 24px; height: 24px; padding: 0; margin: 0; display: grid; place-items: center; border: 0; border-radius: 7px;
+    background: transparent; color: var(--fsp-muted); cursor: pointer;
+}
+#${BAR_ID} .fsp-x svg { width: 14px; height: 14px; }
+#${BAR_ID} .fsp-x:hover { background: var(--fsp-field-hover); color: var(--fsp-text); }
+
+#${BAR_ID} .fsp-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+#${BAR_ID} .fsp-btn {
+    height: 38px; padding: 0 16px; margin: 0; border-radius: 10px; border: 1px solid var(--fsp-edge);
+    background: var(--fsp-field); color: var(--fsp-text); font: inherit; font-size: 13px; font-weight: 700;
+    cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 7px;
+    transition: transform .15s, box-shadow .15s, background .15s, border-color .15s, filter .15s;
+}
+#${BAR_ID} .fsp-btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
+#${BAR_ID} .fsp-btn:disabled { cursor: default; opacity: .75; }
+#${BAR_ID} .fsp-btn-primary {
+    min-width: 104px; justify-content: center; color: #fff; border-color: color-mix(in srgb, var(--fsp-a) 70%, #000);
+    background: linear-gradient(180deg, var(--fsp-a-hi), var(--fsp-a));
+    text-shadow: 0 1px 1px rgba(0,0,0,.35);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 16px color-mix(in srgb, var(--fsp-a) 30%, transparent);
+}
+#${BAR_ID} .fsp-btn-primary svg { width: 15px; height: 15px; }
+#${BAR_ID} .fsp-btn-primary:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 10px 22px color-mix(in srgb, var(--fsp-a) 38%, transparent); }
+#${BAR_ID} .fsp-btn-primary.fsp-busy svg { animation: fsp-spin 1s linear infinite; }
+#${BAR_ID} .fsp-btn-warn { color: var(--fsp-warn); border-color: color-mix(in srgb, var(--fsp-warn) 40%, transparent); background: transparent; }
+#${BAR_ID} .fsp-btn-warn:hover { background: color-mix(in srgb, var(--fsp-warn) 12%, transparent); border-color: var(--fsp-warn); }
+#${BAR_ID} .fsp-btn-danger { color: var(--fsp-danger); border-color: color-mix(in srgb, var(--fsp-danger) 38%, transparent); background: transparent; }
+#${BAR_ID} .fsp-btn-danger:hover { background: color-mix(in srgb, var(--fsp-danger) 12%, transparent); border-color: var(--fsp-danger); }
+
+#${BAR_ID} .fsp-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; min-height: 18px; margin-top: 12px; font-size: 12px; }
+#${BAR_ID} .fsp-status { color: var(--fsp-muted); }
+#${BAR_ID} .fsp-status[data-tone="busy"] { color: var(--fsp-text); }
+#${BAR_ID} .fsp-status[data-tone="done"] { color: var(--fsp-ok); }
+#${BAR_ID} .fsp-status[data-tone="warn"] { color: var(--fsp-warn); }
+#${BAR_ID} .fsp-status[data-tone="error"] { color: var(--fsp-danger); }
+#${BAR_ID} .fsp-search-status { color: var(--fsp-a-text); font-weight: 700; }
+#${BAR_ID} .fsp-progress { height: 6px; margin-top: 8px; border-radius: 999px; overflow: hidden; background: var(--fsp-field); border: 1px solid var(--fsp-edge); }
+#${BAR_ID} #f-progress-bar {
+    height: 100%; width: 0; border-radius: 999px; transition: width .3s ease;
+    background: linear-gradient(90deg, var(--fsp-a), var(--fsp-a-hi));
+    box-shadow: 0 0 10px color-mix(in srgb, var(--fsp-a) 70%, transparent);
+}
+html.fsp-anim #${BAR_ID} #f-progress-bar {
+    background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.18) 0 10px, transparent 10px 20px), linear-gradient(90deg, var(--fsp-a), var(--fsp-a-hi));
+    animation: fsp-shimmer .8s linear infinite;
+}
+
+/* pagination */
+#${BAR_ID} #f-custom-pagination:not(:empty) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--fsp-edge); }
+#${BAR_ID} .fsp-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+#${BAR_ID} .fsp-pages a, #${BAR_ID} .fsp-pages span {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 32px; padding: 0 10px;
+    border-radius: 9px; font-size: 13px; font-weight: 600; line-height: 1; text-decoration: none; white-space: nowrap;
+}
+#${BAR_ID} .fsp-pages a { color: var(--fsp-text); background: var(--fsp-field); border: 1px solid var(--fsp-edge); transition: all .15s; }
+#${BAR_ID} .fsp-pages a:hover { border-color: var(--fsp-a-edge); color: var(--fsp-a-text); transform: translateY(-1px); }
+#${BAR_ID} .fsp-pages .fsp-current { color: #fff; background: linear-gradient(180deg, var(--fsp-a-hi), var(--fsp-a)); border: 1px solid transparent; text-shadow: 0 1px 1px rgba(0,0,0,.35); }
+#${BAR_ID} .fsp-pages .fsp-gap { color: var(--fsp-muted); min-width: 20px; padding: 0 2px; }
+
+/* compact */
+html.fsp-compact #${BAR_ID} { padding: 10px 12px 12px; border-radius: 14px; }
+html.fsp-compact #${BAR_ID} .fsp-title { font-size: 17px; }
+html.fsp-compact #${BAR_ID} .fsp-logo { width: 28px; height: 28px; border-radius: 8px; }
+html.fsp-compact #${BAR_ID} .fsp-body { margin-top: 10px; }
+html.fsp-compact #${BAR_ID} .fsp-label { display: none; }
+html.fsp-compact #${BAR_ID} .fsp-row + .fsp-row { margin-top: 8px; }
+html.fsp-compact #${BAR_ID} .fsp-search input, html.fsp-compact #${BAR_ID} .fsp-btn { height: 34px; }
+
+@media (max-width: 760px) {
+    #${BAR_ID} .fsp-head-actions { width: 100%; }
+    #${BAR_ID} .fsp-cat { flex: 1; width: auto; }
+    #${BAR_ID} .fsp-actions { width: 100%; }
+    #${BAR_ID} .fsp-actions .fsp-btn { flex: 1; justify-content: center; }
+    #${BAR_ID} #f-group { max-width: none; }
+}
+
+/* release cards */
+.fsp-hidden { display: none !important; }
+html.fsp-glow .fsp-item { border-radius: 14px; transition: box-shadow .2s ease, transform .2s ease; }
+html.fsp-glow .fsp-item:not(.fsp-hidden) {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--fsp-a) 22%, transparent), 0 0 20px color-mix(in srgb, var(--fsp-a) 14%, transparent) !important;
+}
+html.fsp-glow .fsp-item:not(.fsp-hidden):hover {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--fsp-a) 36%, transparent), 0 0 30px color-mix(in srgb, var(--fsp-a) 24%, transparent) !important;
+}
+html.fsp-anim.fsp-glow .fsp-item:not(.fsp-hidden):hover { transform: translateY(-1px); }
+.fsp-item.fsp-match { outline: 1px solid var(--fsp-a-edge); outline-offset: 0; }
+html.fsp-anim .fsp-item.fsp-new { animation: fsp-rise .35s ease-out both; }
+.fsp-kw {
+    display: inline-block; padding: 0 6px; margin: 0 1px; border-radius: 999px; font-weight: 700;
+    background: var(--fsp-a-soft); color: var(--fsp-a-text) !important; text-decoration: none !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--fsp-a) 30%, transparent) inset;
+}
+.fsp-kw a, a.fsp-kw { color: var(--fsp-a-text) !important; text-decoration: none !important; }
+html.fsp-active :is(${PAGER_SEL}):not(#${BAR_ID} *) { display: none !important; }
+
+/* empty state */
+.fsp-empty {
+    display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0 0 20px; padding: 26px 18px;
+    border-radius: 16px; border: 1px dashed var(--fsp-edge-strong); background: var(--fsp-bg); color: var(--fsp-muted);
+    font: 13px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center;
+}
+html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
+.fsp-empty b { color: var(--fsp-text); font-size: 15px; }
+.fsp-empty svg { width: 28px; height: 28px; color: var(--fsp-a); margin-bottom: 4px; }
+.fsp-empty button {
+    margin-top: 8px; height: 34px; padding: 0 16px; border-radius: 10px; cursor: pointer; font: inherit; font-weight: 700;
+    color: var(--fsp-a-text); background: var(--fsp-a-soft); border: 1px solid var(--fsp-a-edge);
+}
+.fsp-empty button:hover { background: color-mix(in srgb, var(--fsp-a) 22%, transparent); }
+`;
+        (document.head || document.documentElement).append(style);
+    }
+
+    // ---------- the bar ----------
+    function buildBar() {
+        const bar = document.createElement('section');
+        bar.id = BAR_ID;
+        bar.setAttribute('aria-label', SCRIPT_NAME);
+        const current = currentCategoryUrl();
+        const categoryOptions = CATEGORIES.map(([name, slug]) => {
+            const url = homeUrl() + slug;
+            return `<option value="${escapeHTML(url)}"${url === current ? ' selected' : ''}>${name}</option>`;
+        }).join('');
 
         bar.innerHTML = `
-            <div class="fs-header-row">
-                <div class="fs-title-neon">⚡ ${SCRIPT_NAME}</div>
-                
-                <select id="f-category" style="${INPUT_STYLE} width:250px; border-color: rgba(255,140,26,0.3); font-weight: 600;">
-                    <option value="">Select Category (redirects)</option>
-                    <option value="${getHomeUrl()}">Home</option>
-                    <option value="${getMoviesUrl()}">Movies</option>
-                    <option value="${getTvShowsUrl()}">TV Shows</option>
-                </select>
-            </div>
-            
-            <div id="f-category-note">
-                <strong>Recommended Use:</strong> First search on main site search and use this to narrow down your results.
-            </div>
-
-            <div class="fs-section-line"></div>
-            <span class="fs-filter-label">Filters - Modify these to get specific tailored results!</span>
-            
-            <div class="fs-toolbar-row" style="margin-bottom: 12px;">
-                <div class="fs-toolbar-left">
-                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer; white-space:nowrap;">
-                        <input type="checkbox" id="f-dv" style="accent-color:${ACCENT}; width:16px; height:16px;">
-                        <span>Dolby Vision</span>
-                    </label>
-
-                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer; white-space:nowrap; margin-right: 6px;">
-                        <input type="checkbox" id="f-hdr" style="accent-color:${ACCENT}; width:16px; height:16px;">
-                        <span>HDR</span>
-                    </label>
-
-                    <select id="f-res" style="${INPUT_STYLE} width:145px;">
-                        <option value="">All Resolutions</option>
-                        <option value="2160p">2160p</option>
-                        <option value="1440p">1440p</option>
-                        <option value="1080p">1080p</option>
-                        <option value="720p">720p</option>
-                        <option value="576p">576p</option>
-                        <option value="480p">480p</option>
-                        <option value="360p">360p</option>
-                    </select>
-
-                    <input type="number" id="f-rating" placeholder="Minimum Rating" step="0.1" min="0" max="10"
-                        style="${INPUT_STYLE} width:145px;">
-
-                    <span class="fs-size-pair">
-                        <input type="number" id="f-minsize" placeholder="Min GB" min="0"
-                            style="${INPUT_STYLE} width:88px;">
-
-                        <input type="number" id="f-maxsize" placeholder="Max GB" min="0"
-                            style="${INPUT_STYLE} width:88px;">
-                    </span>
-
-                    <select id="f-group" class="fs-search-select" style="${INPUT_STYLE} width:175px;">
-                        <option value="">All Release Groups</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="fs-toolbar-row">
-                <div class="fs-toolbar-left" style="flex: 1 1 auto;">
-                    <input type="text" id="f-search" class="fs-search-input" placeholder="Search anything..."
-                        style="${INPUT_STYLE} width:100%;">
-                </div>
-
-                <div class="fs-toolbar-right" style="flex: 0 0 auto;">
-                    <button id="f-stop-loading"
-                        style="display:none; background:transparent; color:#f59e0b;
-                               border:1px solid rgba(245,158,11,0.35);
-                               border-radius:8px; padding:5px 12px; cursor:pointer; font-size:13px; font-weight:600;
-                               height:32px; box-sizing:border-box; transition:all 0.2s; white-space:nowrap;">
-                        Stop Page Loading
-                    </button>
-
-                    <button id="f-loadall"
-                        style="background:linear-gradient(180deg, ${SEARCH_ORANGE_TOP} 0%, ${SEARCH_ORANGE_BOTTOM} 100%);
-                               color:#ffffff;
-                               border:1px solid ${SEARCH_ORANGE_BORDER};
-                               border-radius:8px; padding:5px 18px; cursor:pointer; font-size:13px;
-                               font-weight:800; height:32px; box-sizing:border-box; transition:all 0.2s ease;
-                               white-space:nowrap;
-                               -webkit-text-stroke:0.9px rgba(0,0,0,0.98);
-                               text-shadow:
-                                   -1px 0 rgba(0,0,0,0.98),
-                                   0 1px rgba(0,0,0,0.98),
-                                   1px 0 rgba(0,0,0,0.98),
-                                   0 -1px rgba(0,0,0,0.98),
-                                   -1px -1px rgba(0,0,0,0.75),
-                                   1px 1px rgba(0,0,0,0.75);
-                               box-shadow:
-                                   inset 0 1px 0 rgba(255,255,255,0.14),
-                                   0 0 0 1px rgba(255,122,0,0.32),
-                                   0 8px 18px rgba(0,0,0,0.24),
-                                   0 0 12px ${SEARCH_ORANGE_GLOW};">
-                        Search
-                    </button>
-
-                    <div style="width:1px; height:22px; background:#30363d; margin: 0 4px;"></div>
-
-                    <button id="f-clear"
-                        style="background:transparent; color:#f87171;
-                               border:1px solid rgba(248,113,113,0.35);
-                               border-radius:8px; padding:5px 14px; cursor:pointer; font-size:13px; font-weight:600;
-                               height:32px; box-sizing:border-box; transition:all 0.2s; white-space:nowrap;">
-                        Clear
-                    </button>
-                </div>
-            </div>
-            
-            <div class="fs-section-line"></div>
-
-            <div style="margin-top:6px;">
-                <div id="f-load-status"
-                    style="color:#9ca3af; font-size:12px; line-height:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
-            </div>
-
-            <div style="margin-top:4px; margin-bottom:12px;">
-                <div id="f-search-status"
-                    style="display:none; color:${SEARCH_STATUS_ORANGE}; font-size:12px; font-weight:700; letter-spacing:0.2px; line-height:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
-            </div>
-
-            <div id="f-progress-wrap" style="display:none; margin-top:6px;">
-                <div style="background:#21262d; border-radius:999px; height:6px; overflow:hidden;">
-                    <div id="f-progress-bar" style="height:100%; width:0%; border-radius:999px; transition:width 0.3s ease;"></div>
-                </div>
-            </div>
-
-            <div id="f-custom-pagination"></div>
-        `;
-
-        bar.addEventListener('mouseover', e => {
-            if (e.target.id === 'f-loadall') {
-                e.target.style.background = `linear-gradient(180deg, ${SEARCH_ORANGE_HOVER_TOP} 0%, ${SEARCH_ORANGE_HOVER_BOTTOM} 100%)`;
-                e.target.style.transform = 'translateY(-1px)';
-                e.target.style.boxShadow =
-                    'inset 0 1px 0 rgba(255,255,255,0.18), 0 0 0 1px rgba(255,140,26,0.55), 0 10px 20px rgba(0,0,0,0.28), 0 0 16px rgba(255,122,0,0.24)';
-            }
-            if (e.target.id === 'f-stop-loading') {
-                e.target.style.background = 'rgba(245,158,11,0.12)';
-                e.target.style.borderColor = 'rgba(245,158,11,0.6)';
-            }
-            if (e.target.id === 'f-clear') {
-                e.target.style.background = 'rgba(248,113,113,0.12)';
-                e.target.style.borderColor = 'rgba(248,113,113,0.6)';
-            }
-        });
-
-        bar.addEventListener('mouseout', e => {
-            if (e.target.id === 'f-loadall') {
-                e.target.style.background = `linear-gradient(180deg, ${SEARCH_ORANGE_TOP} 0%, ${SEARCH_ORANGE_BOTTOM} 100%)`;
-                e.target.style.transform = 'translateY(0)';
-                e.target.style.boxShadow =
-                    `inset 0 1px 0 rgba(255,255,255,0.14),
-                     0 0 0 1px rgba(255,122,0,0.32),
-                     0 8px 18px rgba(0,0,0,0.24),
-                     0 0 12px ${SEARCH_ORANGE_GLOW}`;
-            }
-            if (e.target.id === 'f-stop-loading') {
-                e.target.style.background = 'transparent';
-                e.target.style.borderColor = 'rgba(245,158,11,0.35)';
-            }
-            if (e.target.id === 'f-clear') {
-                e.target.style.background = 'transparent';
-                e.target.style.borderColor = 'rgba(248,113,113,0.35)';
-            }
-        });
-
+<div class="fsp-head">
+    <div class="fsp-brand">
+        <span class="fsp-logo">${ICON.search}</span>
+        <span class="fsp-title">${SCRIPT_NAME}</span>
+        <span class="fsp-count" id="fsp-count" aria-live="polite"></span>
+    </div>
+    <div class="fsp-head-actions">
+        <select id="f-category" class="fsp-field fsp-cat" title="Switch category (opens the page)" aria-label="Category">
+            <option value=""${current ? '' : ' selected'}>Category…</option>${categoryOptions}
+        </select>
+        <button type="button" class="fsp-icon" id="fsp-collapse" title="Collapse" aria-expanded="true" aria-controls="fsp-body">${ICON.chevron}</button>
+        <button type="button" class="fsp-icon" id="fsp-support-btn" title="Support development" aria-label="Support development">${ICON.heart}</button>
+        <button type="button" class="fsp-icon" id="fsp-settings-btn" title="Settings (Alt+Shift+R)" aria-label="Settings">${ICON.cog}</button>
+    </div>
+</div>
+<div class="fsp-body" id="fsp-body">
+    <div class="fsp-tip" id="fsp-tip">
+        ${ICON.info}
+        <span><b>Tip:</b> search on the main site first, then narrow the results here. Typing filters what is loaded; press <b>Search</b> or <kbd>Enter</kbd> to scan every page of this listing.</span>
+        <button type="button" class="fsp-x" id="fsp-tip-close" title="Hide tip (turn it back on in Settings)" aria-label="Hide tip">${ICON.close}</button>
+    </div>
+    <div class="fsp-label">Filters</div>
+    <div class="fsp-row">
+        <label class="fsp-chip" title="Only Dolby Vision releases"><input type="checkbox" id="f-dv">Dolby Vision</label>
+        <label class="fsp-chip" title="Only HDR / HDR10 / HDR10+ / HLG releases"><input type="checkbox" id="f-hdr">HDR</label>
+        <select id="f-res" class="fsp-field" aria-label="Resolution">
+            <option value="">All resolutions</option>
+            ${RESOLUTIONS.map(r => `<option value="${r}">${r}</option>`).join('')}
+        </select>
+        <input type="number" id="f-rating" class="fsp-field" placeholder="Min rating" step="0.1" min="0" max="10" inputmode="decimal" aria-label="Minimum rating" title="Minimum IMDb rating (0–10)">
+        <span class="fsp-pair">
+            <input type="number" id="f-minsize" class="fsp-field" placeholder="Min GB" min="0" step="0.1" inputmode="decimal" aria-label="Minimum size in GB">
+            <span>–</span>
+            <input type="number" id="f-maxsize" class="fsp-field" placeholder="Max GB" min="0" step="0.1" inputmode="decimal" aria-label="Maximum size in GB">
+        </span>
+        <select id="f-group" class="fsp-field" aria-label="Release group"><option value="">All release groups</option></select>
+        <select id="f-sort" class="fsp-field" aria-label="Sort" title="Sort the loaded releases">
+            ${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
+        </select>
+    </div>
+    <div class="fsp-row">
+        <div class="fsp-search">
+            ${ICON.search}
+            <input type="text" id="f-search" placeholder='Filter releases…  -word hides, "quotes" for exact' autocomplete="off" spellcheck="false" aria-label="Search releases">
+            <span class="fsp-search-end">
+                <kbd title="Press / to jump here">/</kbd>
+                <button type="button" class="fsp-x" id="fsp-search-clear" title="Clear search (Esc)" aria-label="Clear search" hidden>${ICON.close}</button>
+            </span>
+        </div>
+        <div class="fsp-actions">
+            <button type="button" id="f-stop-loading" class="fsp-btn fsp-btn-warn" hidden>Stop</button>
+            <button type="button" id="f-loadall" class="fsp-btn fsp-btn-primary" title="Scan every page of this listing (Enter)">${ICON.search}<span>Search</span></button>
+            <button type="button" id="f-clear" class="fsp-btn fsp-btn-danger" title="Reset every filter">Clear</button>
+        </div>
+    </div>
+    <div class="fsp-status-row" hidden>
+        <span id="f-load-status" class="fsp-status" role="status"></span>
+        <span id="f-search-status" class="fsp-search-status" hidden></span>
+    </div>
+    <div class="fsp-progress" id="f-progress-wrap" hidden><div id="f-progress-bar"></div></div>
+</div>
+<div id="f-custom-pagination"></div>`;
         return bar;
     }
 
-    function createObserver() {
-        if (!resultsGrid) return;
-
-        if (observer) {
-            try { observer.disconnect(); } catch (_) {}
-        }
-
-        let debounceTimer;
-        observer = new MutationObserver(() => {
-            if (observerPaused || clearInProgress || isStoppingNow) return;
-            if (Date.now() < suppressObserverUntil) return;
-
-            clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(() => {
-                indexExistingItems(rootContainer);
-                queueUIRefresh(rootContainer);
-            }, 100);
-        });
-
-        observer.observe(resultsGrid, { childList: true, subtree: true });
-        observerPaused = false;
+    function buildEmptyState() {
+        const el = document.createElement('div');
+        el.id = 'fs-empty-state';
+        el.className = 'fsp-empty';
+        el.hidden = true;
+        el.innerHTML = `${ICON.search}<b>No releases match your filters</b><span>Loosen a filter, or press <b>Search</b> to scan more pages.</span><button type="button" id="fsp-empty-clear">Clear filters</button>`;
+        return el;
     }
 
-    function init(container) {
-        if (document.getElementById(`${SCRIPT_ID}-bar`)) return;
+    // Chip look follows its checkbox (a class instead of :has(), for older browsers).
+    function syncChips() {
+        for (const id of ['f-dv', 'f-hdr']) {
+            const box = $(id);
+            box?.parentElement.classList.toggle('fsp-on', box.checked);
+        }
+    }
 
-        rootContainer = container;
-        resultsGrid = getActiveResultsGrid(container);
-        baseListingUrl = getBaseListingUrl();
+    function syncSearchClear() {
+        const btn = $('fsp-search-clear');
+        if (btn) btn.hidden = !$('f-search')?.value;
+    }
 
-        injectStyles();
-        captureNativePagination();
-        hideNativePagination();
-        indexExistingItems(container);
+    function bindBar(bar) {
+        const search = bar.querySelector('#f-search');
+        const searchSoon = debounce(() => applyFilters(), 120);
 
-        const bar = createBar();
-        resultsGrid.insertAdjacentElement('beforebegin', bar);
-        resultsGrid.style.marginTop = '6px';
-
-        ensureEmptyState(container);
-        renderCustomPagination();
-
-        const searchInput = bar.querySelector('#f-search');
-
-        bar.querySelector('#f-clear').addEventListener('click', () => clearFilters(container));
-        bar.querySelector('#f-stop-loading').addEventListener('click', () => stopLoading());
-
-        bar.querySelector('#f-loadall').addEventListener('click', async function () {
-            if (clearInProgress || isStoppingNow) return;
-            if (isLoadingPages && abortController) return;
-
-            this.disabled = true;
-
-            const stopBtn = document.getElementById('f-stop-loading');
-            if (stopBtn) {
-                stopBtn.style.display = 'inline-block';
-                stopBtn.disabled = false;
-            }
-
-            isLoadingPages = true;
-            isStoppingNow = false;
-            baseListingUrl = getBaseListingUrl();
-            resultsGrid = getActiveResultsGrid(container);
-
-            applyFilters(container);
-            await loadAllPages(container);
+        bar.querySelector('#f-loadall').addEventListener('click', () => startScan());
+        bar.querySelector('#f-stop-loading').addEventListener('click', () => stopScan());
+        bar.querySelector('#f-clear').addEventListener('click', () => clearFilters());
+        bar.querySelector('#fsp-settings-btn').addEventListener('click', e => openPanel('settings', e.currentTarget));
+        bar.querySelector('#fsp-support-btn').addEventListener('click', e => openPanel('support', e.currentTarget));
+        bar.querySelector('#fsp-collapse').addEventListener('click', () => setSetting('collapsed', !settings.collapsed));
+        bar.querySelector('#fsp-tip-close').addEventListener('click', () => setSetting('showTip', false));
+        bar.querySelector('#fsp-search-clear').addEventListener('click', () => {
+            search.value = '';
+            syncSearchClear();
+            applyFilters();
+            search.focus();
         });
 
-        searchInput.addEventListener('keydown', e => {
+        search.addEventListener('input', () => { syncSearchClear(); searchSoon(); });
+        search.addEventListener('keydown', e => {
             if (e.key === 'Enter') {
                 e.preventDefault();
-                if (!isLoadingPages && !clearInProgress && !isStoppingNow) {
-                    bar.querySelector('#f-loadall').click();
+                searchSoon.flush();
+                startScan();
+            } else if (e.key === 'Escape' && search.value) {
+                e.preventDefault();
+                e.stopPropagation();
+                search.value = '';
+                syncSearchClear();
+                searchSoon.flush();
+            }
+        });
+
+        const filtersSoon = debounce(() => applyFilters(), 100);
+        for (const id of ['f-dv', 'f-hdr', 'f-res', 'f-group', 'f-sort']) bar.querySelector(`#${id}`).addEventListener('change', () => applyFilters());
+        for (const id of ['f-rating', 'f-minsize', 'f-maxsize']) bar.querySelector(`#${id}`).addEventListener('input', filtersSoon);
+
+        bar.querySelector('#f-category').addEventListener('change', function () {
+            if (!this.value) return;
+            if (this.value.replace(/\/+$/, '') !== location.href.split(/[?#]/)[0].replace(/\/+$/, '')) location.href = this.value;
+        });
+    }
+
+    function initBar(items) {
+        state.grid = pickResultsGrid(document, items);
+        state.listParent = items[0].parentElement;
+        state.baseUrl = baseListingUrl();
+        const pager = document.querySelector(PAGER_SEL);
+        if (pager) state.nativePagerHTML = pager.outerHTML;
+
+        const bar = buildBar();
+        state.bar = bar;
+        state.grid.before(bar);
+        bar.after(buildEmptyState());
+        $('fsp-empty-clear').addEventListener('click', () => clearFilters());
+        document.documentElement.classList.add('fsp-active');
+
+        bindBar(bar);
+        applySettings();
+        for (const item of getItems()) state.seen.add(getMeta(item).key);
+        restoreFilters();
+        syncSearchClear();
+        renderPagination();
+        applyFilters({ save: false });
+
+        // Pick up cards the site itself adds later (infinite scroll, lazy widgets).
+        state.observer = new MutationObserver(records => {
+            for (const r of records) {
+                for (const n of r.addedNodes) {
+                    if (n.nodeType === 1 && (n.matches(POST_SEL) || n.querySelector(POST_SEL))) {
+                        markDirty();
+                        for (const item of getItems()) state.seen.add(getMeta(item).key);
+                        refreshSoon();
+                        return;
+                    }
                 }
             }
         });
+        state.observer.observe(state.listParent, { childList: true });
+    }
 
-        for (const el of bar.querySelectorAll('input, select')) {
-            if (el.id === 'f-search' || el.id === 'f-category') continue;
-            el.addEventListener('input', () => applyFilters(container));
-        }
+    // ---------- settings / support panel (shadow DOM, isolated from the site's CSS) ----------
+    const panel = { host: null, root: null, view: '', opener: null };
 
-        bar.querySelector('#f-category').addEventListener('change', function () {
-            const targetUrl = this.value;
-            if (!targetUrl) return;
+    const PANEL_CSS = `
+:host { all: initial; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.backdrop {
+    position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; padding: 12px;
+    background: rgba(8,10,14,.5); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fsp-text);
+}
+.anim .backdrop { animation: fade .15s ease-out; }
+.anim .panel { animation: rise .2s ease-out; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+@keyframes beat { 0%,100% { transform: scale(1); } 30% { transform: scale(1.18); } 60% { transform: scale(.95); } }
+.panel {
+    width: min(480px, 100%); max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain;
+    background: var(--fsp-bg); border: 1px solid var(--fsp-edge); border-radius: 20px; padding: 18px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.45), 0 0 0 1px color-mix(in srgb, var(--fsp-a) 10%, transparent);
+    scrollbar-width: thin;
+}
+header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.logo {
+    width: 38px; height: 38px; border-radius: 11px; flex: none; display: grid; place-items: center; color: #fff;
+    background: linear-gradient(135deg, var(--fsp-a-hi), var(--fsp-a)); box-shadow: 0 4px 14px color-mix(in srgb, var(--fsp-a) 35%, transparent);
+}
+.logo svg { width: 20px; height: 20px; }
+.logo.heart-logo { background: linear-gradient(135deg, #ff7a93, #ff4d6d); box-shadow: 0 4px 14px rgba(255,77,109,.35); }
+h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.version {
+    font-size: 10px; font-weight: 700; line-height: 1; color: var(--fsp-a-text); padding: 4px 7px; border-radius: 999px;
+    border: 1px solid var(--fsp-a-edge); background: var(--fsp-a-soft); font-variant-numeric: tabular-nums; letter-spacing: .02em;
+}
+header p { margin: 1px 0 0; color: var(--fsp-muted); font-size: 12px; }
+.head-actions { margin-left: auto; display: flex; gap: 6px; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 2px; }
+svg { display: block; flex: none; }
+.icon {
+    width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border: 1px solid var(--fsp-edge);
+    border-radius: 10px; background: var(--fsp-panel); color: var(--fsp-muted); transition: all .15s;
+}
+.icon svg { width: 16px; height: 16px; }
+.icon:hover { color: var(--fsp-text); border-color: var(--fsp-a-edge); }
+.icon.heart { color: #ff4d6d; }
+.icon.heart:hover { border-color: rgba(255,77,109,.5); background: rgba(255,77,109,.1); }
+.anim .icon.heart:hover svg { animation: beat .8s ease-in-out; }
 
-            const here = window.location.href.replace(/\/+$/, '/');
-            const there = targetUrl.replace(/\/+$/, '/');
+.card { margin-top: 12px; padding: 14px; border-radius: 16px; background: var(--fsp-panel); border: 1px solid var(--fsp-edge); }
+.label { font-size: 11px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--fsp-muted); margin: 0 0 10px; }
+.opt { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 7px 0; cursor: pointer; }
+.opt + .opt { border-top: 1px solid var(--fsp-edge); }
+.opt b { font-weight: 600; font-size: 13.5px; }
+.opt small { display: block; color: var(--fsp-muted); font-size: 12px; margin-top: 1px; }
+.opt.stack { flex-direction: column; align-items: stretch; gap: 8px; cursor: default; }
 
-            if (here !== there) {
-                window.location.href = targetUrl;
+.switch {
+    position: relative; width: 40px; height: 23px; flex: none; appearance: none; -webkit-appearance: none; margin: 0;
+    border-radius: 999px; background: var(--fsp-edge-strong); cursor: pointer; transition: background .15s;
+}
+.switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .18s ease;
+}
+.switch:checked { background: var(--fsp-a); }
+.switch:checked::after { transform: translateX(17px); }
+
+.segmented { display: flex; padding: 3px; border-radius: 12px; background: var(--fsp-bg); border: 1px solid var(--fsp-edge); }
+.segmented button {
+    flex: 1; border: 0; border-radius: 9px; padding: 7px 10px; background: none; color: var(--fsp-muted);
+    font-weight: 650; font-size: 13px; transition: all .15s;
+}
+.segmented button:hover { color: var(--fsp-text); }
+.segmented button[aria-checked="true"] { background: var(--fsp-a); color: #fff; box-shadow: 0 2px 8px color-mix(in srgb, var(--fsp-a) 35%, transparent); }
+
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.swatch {
+    width: 28px; height: 28px; border-radius: 50%; padding: 0; border: 2px solid transparent; background: var(--c);
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); transition: transform .12s;
+}
+.swatch:hover { transform: scale(1.1); }
+.swatch[aria-pressed="true"] { border-color: var(--fsp-text); box-shadow: inset 0 0 0 2px var(--fsp-bg); }
+.custom-color { width: 34px; height: 28px; padding: 0; border: 1px solid var(--fsp-edge); border-radius: 9px; background: none; cursor: pointer; }
+.custom-color::-webkit-color-swatch-wrapper { padding: 3px; }
+.custom-color::-webkit-color-swatch { border: 0; border-radius: 6px; }
+.custom-color::-moz-color-swatch { border: 0; border-radius: 6px; }
+
+.field {
+    width: 100%; padding: 9px 11px; border-radius: 11px; border: 1px solid var(--fsp-edge); background: var(--fsp-bg);
+    color: var(--fsp-text); outline: none; font-size: 13px;
+}
+.field:focus { border-color: var(--fsp-a); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fsp-a) 20%, transparent); }
+input.num { width: 84px; text-align: center; }
+.range { display: flex; align-items: center; gap: 10px; }
+.range input { width: 120px; accent-color: var(--fsp-a); }
+.range output { min-width: 16px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--fsp-a-text); }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill {
+    padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--fsp-a-text); background: var(--fsp-a-soft);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--fsp-a) 30%, transparent) inset;
+}
+.pills .none { color: var(--fsp-muted); font-size: 12px; font-style: italic; }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; font-size: 13px; }
+.keys span:nth-child(odd) { white-space: nowrap; }
+kbd {
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 6px; border-radius: 6px;
+    border: 1px solid var(--fsp-edge-strong); background: var(--fsp-bg); color: var(--fsp-text);
+}
+.ghost {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--fsp-edge);
+    border-radius: 11px; padding: 8px 13px; background: var(--fsp-panel); font-size: 13px; font-weight: 650;
+    color: var(--fsp-text); text-decoration: none; transition: all .15s;
+}
+.ghost svg { width: 15px; height: 15px; }
+.ghost:hover { border-color: var(--fsp-a-edge); background: var(--fsp-field-hover); }
+.ghost.danger { color: var(--fsp-danger); }
+.ghost.danger:hover { border-color: color-mix(in srgb, var(--fsp-danger) 50%, transparent); background: color-mix(in srgb, var(--fsp-danger) 10%, transparent); }
+.ghost .star { color: #eab308; }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.saved { font-size: 12px; color: var(--fsp-muted); }
+
+.support { margin-top: 4px; padding: 18px 14px; border-radius: 16px; background: var(--fsp-panel); border: 1px solid var(--fsp-edge); text-align: center; }
+.support-title { display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; margin-bottom: 6px; }
+.support-title svg { width: 16px; height: 16px; color: #ff4d6d; }
+.support-text { margin: 0 auto 14px; max-width: 340px; color: var(--fsp-muted); font-size: 13px; }
+.bmc { display: block; width: fit-content; margin: 0 auto; line-height: 0; border-radius: 8px; transition: transform .12s ease, box-shadow .12s ease; }
+.bmc:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(255,221,0,.28); }
+.bmc svg { display: block; height: 46px; width: auto; aspect-ratio: 545 / 153; }
+.links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.open-source {
+    margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--fsp-edge); color: var(--fsp-muted);
+    font-size: 11px; line-height: 1.35; text-align: center;
+}
+.open-source a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.open-source a:hover { color: var(--fsp-a-text); }
+.toast {
+    position: sticky; bottom: 0; margin-top: 12px; padding: 10px 14px; border-radius: 12px; font-size: 13px;
+    background: var(--fsp-text); color: var(--fsp-bg); box-shadow: 0 10px 30px rgba(0,0,0,.35);
+}
+`;
+
+    function settingsHTML() {
+        const sw = (key, title, hint) => `
+            <label class="opt"><span><b>${title}</b>${hint ? `<small>${hint}</small>` : ''}</span>
+            <input type="checkbox" class="switch" data-setting="${key}"${settings[key] ? ' checked' : ''}></label>`;
+        const isPreset = ACCENTS.some(([, c]) => c.toLowerCase() === settings.accent.toLowerCase());
+        return `
+<section class="panel" role="dialog" aria-modal="true" aria-labelledby="fsp-dialog-title">
+    <header>
+        <div class="logo">${ICON.cog}</div>
+        <div><h2 id="fsp-dialog-title">${SCRIPT_NAME} <span class="version">v${escapeHTML(VERSION)}</span></h2><p>Settings · saved automatically</p></div>
+        <div class="head-actions">
+            <button type="button" class="icon heart" data-action="support" title="Support development" aria-label="Support development">${ICON.heart}</button>
+            <button type="button" class="icon" data-action="close" title="Close (Esc)" aria-label="Close">${ICON.close}</button>
+        </div>
+    </header>
+
+    <div class="card">
+        <div class="label">Appearance</div>
+        <div class="opt stack">
+            <b>Theme</b>
+            <div class="segmented" role="radiogroup" aria-label="Theme">
+                ${[['auto', 'Auto'], ['dark', 'Dark'], ['light', 'Light']].map(([v, l]) => `<button type="button" role="radio" data-theme-value="${v}" aria-checked="${settings.theme === v}">${l}</button>`).join('')}
+            </div>
+        </div>
+        <div class="opt stack">
+            <b>Accent colour</b>
+            <div class="swatches">
+                ${ACCENTS.map(([n, c]) => `<button type="button" class="swatch" style="--c:${c}" data-accent="${c}" title="${n}" aria-label="${n}" aria-pressed="${c.toLowerCase() === settings.accent.toLowerCase()}"></button>`).join('')}
+                <input type="color" class="custom-color" data-custom-accent value="${settings.accent}" title="Custom colour${isPreset ? '' : ' (in use)'}" aria-label="Custom accent colour">
+            </div>
+        </div>
+        ${sw('animations', 'Animations', 'Flowing title, smooth transitions, cards fading in')}
+        ${sw('glow', 'Glow effects', 'Soft accent glow around the bar and release cards')}
+        ${sw('compact', 'Compact layout', 'Tighter spacing and a smaller header')}
+    </div>
+
+    <div class="card">
+        <div class="label">Behaviour</div>
+        ${sw('rememberFilters', 'Remember filters', 'Restore your filters on the next visit, on every mirror')}
+        ${sw('newTab', 'Open releases in a new tab', 'Keeps your scanned results when you open a release')}
+        ${sw('showTip', 'Show the tip banner')}
+        ${sw('hideUnrated', 'Hide unrated releases', 'When a minimum rating is set')}
+        ${sw('hideUnsized', 'Hide releases with no size', 'When a size limit is set')}
+    </div>
+
+    <div class="card">
+        <div class="label">Page scanning</div>
+        <label class="opt"><span><b>Pages to scan</b><small>How far Search goes. 0 scans every page.</small></span>
+            <input type="number" class="field num" data-number="maxPages" min="0" max="9999" step="1" value="${settings.maxPages}"></label>
+        <label class="opt"><span><b>Parallel requests</b><small>Higher is faster; lower is gentler on the site.</small></span>
+            <span class="range"><input type="range" min="1" max="6" step="1" data-number="concurrency" value="${settings.concurrency}"><output>${settings.concurrency}</output></span></label>
+    </div>
+
+    <div class="card">
+        <div class="label">Highlighting</div>
+        ${sw('highlight', 'Highlight host words', 'Turns matching link labels into accent pills')}
+        <div class="opt stack">
+            <input type="text" class="field" data-keywords value="${escapeHTML(settings.keywords)}" placeholder="rapidgator, nitroflare, torrent" aria-label="Words to highlight, separated by commas" spellcheck="false">
+            <div class="pills" id="kw-preview"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="label">Keyboard shortcuts</div>
+        <div class="keys">
+            <span><kbd>/</kbd></span><span>Jump to the search box</span>
+            <span><kbd>Enter</kbd></span><span>Scan every page of the listing</span>
+            <span><kbd>Esc</kbd></span><span>Clear the search box, or close this panel</span>
+            <span><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd></span><span>Open or close settings</span>
+        </div>
+    </div>
+
+    <div class="foot">
+        <button type="button" class="ghost danger" data-action="reset">${ICON.reset}Reset to defaults</button>
+        <span class="saved">Shared by every RLSBB mirror</span>
+    </div>
+    <p class="open-source">This is an Open Source project. Inspect the code here: <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <div class="toast" id="toast" role="status" hidden></div>
+</section>`;
+    }
+
+    function supportHTML() {
+        return `
+<section class="panel" role="dialog" aria-modal="true" aria-labelledby="fsp-dialog-title">
+    <header>
+        <div class="logo heart-logo">${ICON.heart}</div>
+        <div><h2 id="fsp-dialog-title">${SCRIPT_NAME} <span class="version">v${escapeHTML(VERSION)}</span></h2><p>Thank you for using it</p></div>
+        <div class="head-actions">
+            <button type="button" class="icon" data-action="settings" title="Settings" aria-label="Settings">${ICON.cog}</button>
+            <button type="button" class="icon" data-action="close" title="Close (Esc)" aria-label="Close">${ICON.close}</button>
+        </div>
+    </header>
+    <section class="support">
+        <div class="support-title">${ICON.heart}<span>Support Continued Development</span></div>
+        <p class="support-text">${SCRIPT_NAME} is free and open source. If it saves you time, a coffee helps keep the updates coming.</p>
+        <a class="bmc" href="${SUPPORT_URL}" target="_blank" rel="noopener noreferrer">${BMC_SVG}</a>
+    </section>
+    <div class="links">
+        <a class="ghost" href="${REPO_URL}" target="_blank" rel="noopener noreferrer"><span class="star">${ICON.star}</span>Star on GitHub</a>
+        <a class="ghost" href="${REPO_URL}/issues" target="_blank" rel="noopener noreferrer">${ICON.bug}Report an issue</a>
+    </div>
+    <p class="open-source">This is an Open Source project. Inspect the code here: <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+</section>`;
+    }
+
+    function renderKeywordPreview() {
+        const host = panel.root?.getElementById('kw-preview');
+        if (!host) return;
+        const words = settings.keywords.split(/[,\n]/).map(w => w.trim()).filter(Boolean);
+        host.innerHTML = !settings.highlight
+            ? '<span class="none">Highlighting is off</span>'
+            : words.length ? words.map(w => `<span class="pill">${escapeHTML(w)}</span>`).join('') : '<span class="none">No words yet</span>';
+    }
+
+    let toastTimer = 0;
+    function panelToast(text) {
+        const t = panel.root?.getElementById('toast');
+        if (!t) return;
+        t.textContent = text;
+        t.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+    }
+
+    function ensurePanelHost() {
+        if (panel.host?.isConnected) return;
+        const host = document.createElement('div');
+        host.id = 'rlsbb-search-plus-panel';
+        const root = host.attachShadow({ mode: 'closed' });
+        const style = document.createElement('style');
+        style.textContent = PANEL_CSS;
+        const wrap = document.createElement('div');
+        wrap.className = 'wrap';
+        root.append(style, wrap);
+        panel.host = host;
+        panel.root = root;
+
+        root.addEventListener('click', e => {
+            const t = e.target instanceof Element ? e.target : null;
+            if (!t) return;
+            if (t.classList.contains('backdrop')) return closePanel();
+            const action = t.closest('[data-action]')?.dataset.action;
+            if (action === 'close') return closePanel();
+            if (action === 'support' || action === 'settings') return openPanel(action);
+            if (action === 'reset') {
+                const keepCollapsed = settings.collapsed;
+                settings = { ...DEFAULTS, collapsed: keepCollapsed };
+                store.set('settings', settings);
+                applySettings();
+                renderPanel();
+                panelToast('Settings reset to defaults');
+                return;
+            }
+            const theme = t.closest('[data-theme-value]')?.dataset.themeValue;
+            if (theme) {
+                setSetting('theme', theme);
+                root.querySelectorAll('[data-theme-value]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.themeValue === theme)));
+                return;
+            }
+            const accent = t.closest('[data-accent]')?.dataset.accent;
+            if (accent) setAccent(accent);
+        });
+
+        root.addEventListener('change', e => {
+            const t = e.target;
+            if (t.dataset.setting) {
+                setSetting(t.dataset.setting, t.checked);
+                if (t.dataset.setting === 'highlight') renderKeywordPreview();
+            } else if (t.dataset.number) {
+                const key = t.dataset.number;
+                const value = key === 'maxPages' ? clampInt(t.value, 0, 9999, 0) : clampInt(t.value, 1, 6, 3);
+                t.value = value;
+                setSetting(key, value);
+            } else if (t.hasAttribute('data-keywords')) {
+                setSetting('keywords', t.value);
+                renderKeywordPreview();
             }
         });
 
-        searchInput.addEventListener('input', () => applyFilters(container));
+        const keywordsSoon = debounce(value => { setSetting('keywords', value); }, 350);
+        root.addEventListener('input', e => {
+            const t = e.target;
+            if (t.dataset.number === 'concurrency') t.nextElementSibling.textContent = t.value;
+            else if (t.hasAttribute('data-keywords')) {
+                settings.keywords = t.value; // preview straight away, save shortly after
+                renderKeywordPreview();
+                keywordsSoon(t.value);
+            } else if (t.hasAttribute('data-custom-accent')) setAccent(t.value);
+        });
 
-        buildGroupDropdown(container);
-        loadFilters();
-        syncCategorySelectToLocation();
-        applyFilters(container);
-        createObserver();
+        root.addEventListener('keydown', e => {
+            e.stopPropagation(); // keep the site's own shortcuts out of the panel
+            if (e.key === 'Escape') { e.preventDefault(); closePanel(); }
+            else if (e.key === 'Tab') trapFocus(e);
+        });
     }
 
-    function waitForContainer() {
-        const container = findContainer();
-        if (container) {
-            init(container);
-        } else {
-            setTimeout(waitForContainer, 400);
+    function setAccent(color) {
+        setSetting('accent', color.toLowerCase());
+        panel.root?.querySelectorAll('[data-accent]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.accent.toLowerCase() === settings.accent)));
+        const custom = panel.root?.querySelector('[data-custom-accent]');
+        if (custom && custom.value.toLowerCase() !== settings.accent) custom.value = settings.accent;
+    }
+
+    function trapFocus(e) {
+        const focusables = [...panel.root.querySelectorAll('button, a[href], input, select, textarea')].filter(el => !el.disabled && el.offsetParent !== null);
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = panel.root.activeElement;
+        if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+    }
+
+    function renderPanel() {
+        if (!panel.root || !panel.view) return;
+        const wrap = panel.root.querySelector('.wrap');
+        wrap.className = `wrap${settings.animations && !reducedMotion.matches ? ' anim' : ''}`;
+        wrap.innerHTML = `<div class="backdrop">${panel.view === 'support' ? supportHTML() : settingsHTML()}</div>`;
+        renderKeywordPreview();
+    }
+
+    function openPanel(view, opener) {
+        ensurePanelHost();
+        if (opener) panel.opener = opener;
+        else if (!panel.host.isConnected) panel.opener = document.activeElement;
+        panel.view = view;
+        if (!panel.host.isConnected) document.documentElement.append(panel.host);
+        renderPanel();
+        panel.root.querySelector('[data-action="close"]')?.focus();
+    }
+
+    function closePanel() {
+        if (!panel.host?.isConnected) return;
+        panel.host.remove();
+        panel.view = '';
+        if (panel.opener?.isConnected) panel.opener.focus();
+        panel.opener = null;
+    }
+
+    const togglePanel = () => (panel.host?.isConnected ? closePanel() : openPanel('settings'));
+
+    // ---------- applying settings ----------
+    function resolveTheme() {
+        return settings.theme === 'auto' ? (prefersLight.matches ? 'light' : 'dark') : settings.theme;
+    }
+
+    function applySettings() {
+        const html = document.documentElement;
+        html.dataset.fspTheme = resolveTheme();
+        html.style.setProperty('--fsp-accent', settings.accent);
+        html.classList.toggle('fsp-anim', settings.animations && !reducedMotion.matches);
+        html.classList.toggle('fsp-glow', settings.glow);
+        html.classList.toggle('fsp-compact', settings.compact);
+
+        if (state.bar) {
+            state.bar.classList.toggle('fsp-collapsed', settings.collapsed);
+            const collapse = $('fsp-collapse');
+            if (collapse) {
+                collapse.setAttribute('aria-expanded', String(!settings.collapsed));
+                collapse.title = settings.collapsed ? 'Expand' : 'Collapse';
+            }
+            const tip = $('fsp-tip');
+            if (tip) tip.hidden = !settings.showTip;
+        }
+
+        const wantSig = settings.highlight ? settings.keywords : 'off';
+        if (state.hlWant !== wantSig) {
+            state.hlWant = wantSig;
+            rehighlightAll();
+        }
+        if (!settings.rememberFilters) store.set('filters', null);
+        if (state.bar) applyFilters({ save: false }); // hideUnrated / hideUnsized can change what is visible
+    }
+
+    // ---------- global listeners ----------
+    function bindGlobal() {
+        // Open releases in a new tab, decided at click time so the setting applies instantly.
+        document.addEventListener('click', e => {
+            if (!settings.newTab || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+            if (!a || !a.closest('.fsp-item') || a.target === '_blank' || a.getAttribute('href').startsWith('#')) return;
+            a.target = '_blank';
+            a.rel = 'noopener';
+        }, true);
+
+        document.addEventListener('keydown', e => {
+            if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyR') {
+                e.preventDefault();
+                togglePanel();
+                return;
+            }
+            if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(document.activeElement) && !panel.host?.isConnected) {
+                const search = $('f-search');
+                if (!search) return;
+                e.preventDefault();
+                if (settings.collapsed) setSetting('collapsed', false);
+                search.focus();
+                search.select();
+            }
+        }, true);
+
+        prefersLight.addEventListener?.('change', applySettings);
+        reducedMotion.addEventListener?.('change', applySettings);
+
+        // Keep tabs in step when settings change elsewhere.
+        if (typeof GM_addValueChangeListener === 'function') {
+            GM_addValueChangeListener('settings', (_name, _old, _new, remote) => {
+                if (!remote) return;
+                settings = loadSettings();
+                applySettings();
+                if (panel.host?.isConnected) renderPanel();
+            });
+        }
+
+        if (typeof GM_registerMenuCommand === 'function') {
+            GM_registerMenuCommand('⚙️ Settings', () => openPanel('settings'));
+            GM_registerMenuCommand('❤️ Support development', () => openPanel('support'));
         }
     }
 
-    waitForContainer();
+    // ---------- start ----------
+    function isListingPage(items) {
+        const body = document.body;
+        if (body?.classList.contains('single') || body?.classList.contains('single-post')) return false;
+        return items.length >= 2 || !!document.querySelector(PAGER_SEL) || new URLSearchParams(location.search).has('s');
+    }
+
+    function start(items) {
+        if ($(BAR_ID)) return;
+        if (isListingPage(items)) initBar(items);
+        else for (const item of items) processItem(item); // release page: highlight host words only
+    }
+
+    function boot() {
+        injectStyles();
+        buildHighlightRegex();
+        state.hlWant = settings.highlight ? settings.keywords : 'off';
+        applySettings();
+        bindGlobal();
+
+        const items = findPostItems(document);
+        if (items.length) return start(items);
+
+        // Some pages finish rendering their list late: watch briefly before giving up.
+        const watcher = new MutationObserver(() => {
+            const found = findPostItems(document);
+            if (!found.length) return;
+            watcher.disconnect();
+            start(found);
+        });
+        watcher.observe(document.body || document.documentElement, { childList: true, subtree: true });
+        setTimeout(() => watcher.disconnect(), 8000);
+    }
+
+    boot();
 })();
