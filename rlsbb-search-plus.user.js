@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.0.1
+// @version      2.0.2
 // @description  Fast filtering, live search, parallel page scanning, sorting, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.1';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.2';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -58,6 +58,8 @@
         glow: true,
         compact: false,
         collapsed: false,
+        fabPos: null,            // { x, y } of the minimised logo, in px from the top left
+        fabHintShown: false,
         showTip: true,
         rememberFilters: true,
         newTab: false,
@@ -66,7 +68,7 @@
         maxPages: 0,             // 0 = every page
         concurrency: 3,
         highlight: true,
-        keywords: 'rapidgator, nitroflare, torrent',
+        keywords: 'rapidgator, nitroflare, uploady, torrent',
     });
 
     const FILTER_IDS = ['f-dv', 'f-hdr', 'f-res', 'f-rating', 'f-minsize', 'f-maxsize', 'f-group', 'f-sort', 'f-search'];
@@ -78,6 +80,11 @@
     const TITLE_SEL = 'h1 a, h2 a, h3 a, .entry-title a, .post-title a, .title a';
     const PAGER_SEL = '.wp-pagenavi, .pagination, .nav-links, .navigation.pagination, .paging-navigation';
     const GRID_CANDIDATES = ['.posts', '.post-list', '.entries', '.archive-posts', '.blog-posts', '.content-area', '#content', '#main', 'main'];
+    const DL_TIP = 'Click the symbol to copy the download link to clipboard.';
+    // Parts of a post that never hold download links.
+    const NOT_DOWNLOAD_AREA = 'aside, nav, header, footer, .sidebar, .widget, #comments, .comments, .comment, .commentlist, .related, .related-posts, .postmeta, .post-meta, .entry-meta, .postSubTitle, .tags, .post-tags, .categories, .entry-title, .postTitle, .post-title';
+    // Words allowed next to a provider name in a download label, e.g. "RAPiDGATOR Backup".
+    const DL_EXTRA_WORD = /^(backup|mirror|alt|alternative|part|pt|cd|disc|disk|link|links|dl|download|single|file|rar|zip|premium|\d+|[ivx]{1,4}|#\d+)$/i;
     const SKIP_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
     const UNBOUNDED_PAGE_CAP = 500; // safety cap when the pager does not say how many pages exist
 
@@ -96,6 +103,9 @@
         tv: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="m8 2 4 4 4-4"/></svg>',
         check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
         collapse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>',
+        expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg>',
+        warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></svg>',
+        download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
         reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
     };
 
@@ -161,6 +171,12 @@
         s.maxPages = clampInt(s.maxPages, 0, 9999, DEFAULTS.maxPages);
         s.concurrency = clampInt(s.concurrency, 1, 6, DEFAULTS.concurrency);
         if (typeof s.keywords !== 'string') s.keywords = DEFAULTS.keywords;
+        // Anyone still on the old default list gets the new providers too.
+        if (s.keywords.replace(/\s+/g, '').toLowerCase() === 'rapidgator,nitroflare,torrent') {
+            s.keywords = DEFAULTS.keywords;
+            store.set('settings', s);
+        }
+        if (!s.fabPos || !Number.isFinite(s.fabPos.x) || !Number.isFinite(s.fabPos.y)) s.fabPos = null;
         return s;
     }
 
@@ -359,15 +375,83 @@
         state.hlSig = state.hlRegex ? state.hlRegex.source : 'off';
     }
 
+    // A real download link: a link inside the post body whose label is a provider name,
+    // optionally with a word like "Backup", and that does not point back into the site's
+    // own tag / category / search pages. "Torrent Search" or a provider named in a sentence is not one.
+    function isDownloadLink(a, re) {
+        const href = a.getAttribute('href') || '';
+        if (!href || href.startsWith('#') || /^javascript:/i.test(href)) return false;
+        if (a.closest(NOT_DOWNLOAD_AREA)) return false;
+        try {
+            const url = new URL(a.href, location.href);
+            if (url.hostname.replace(/^(www|search)\./, '') === location.hostname.replace(/^(www|search)\./, '')
+                && (/\/(tag|category|page|author)\//.test(url.pathname) || url.searchParams.has('s'))) return false;
+        } catch (_) { /* magnet: and other non-http links are fine */ }
+        const label = (a.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!label || label.length > 40) return false;
+        const m = label.match(re);
+        if (!m) return false;
+        const rest = (label.slice(0, m.index) + ' ' + label.slice(m.index + m[0].length)).split(/[\s\-–—|:()[\].,/]+/).filter(Boolean);
+        return rest.every(w => DL_EXTRA_WORD.test(w));
+    }
+
     function highlightItem(item, m = getMeta(item)) {
         const re = state.hlRegex;
-        for (const el of item.querySelectorAll('a, strong, b, span')) {
-            const text = el.textContent;
-            // Short labels only, and never a pill inside a pill.
-            const on = !!re && text.length <= 60 && re.test(text) && !el.parentElement?.closest('.fsp-kw');
-            el.classList.toggle('fsp-kw', on);
+        // Undo anything from a previous pass (or from v1, which tagged plain text too).
+        for (const el of item.querySelectorAll('.fsp-kw')) el.classList.remove('fsp-kw');
+        for (const icon of item.querySelectorAll('.fsp-dl')) icon.remove();
+        if (re) {
+            for (const a of item.querySelectorAll('a[href]')) {
+                if (!isDownloadLink(a, re)) continue;
+                a.classList.add('fsp-kw');
+                const icon = document.createElement('span');
+                icon.className = 'fsp-dl';
+                icon.setAttribute('role', 'button');
+                icon.tabIndex = 0;
+                icon.title = DL_TIP;
+                icon.setAttribute('aria-label', DL_TIP);
+                icon.innerHTML = ICON.download;
+                a.prepend(icon);
+            }
         }
         m.hlSig = state.hlSig;
+    }
+
+    async function copyText(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch (_) {
+            // Older browsers / blocked clipboard API: fall back to a hidden textarea.
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.cssText = 'position:fixed;top:-1000px;left:-1000px;opacity:0;';
+            document.body.append(ta);
+            ta.select();
+            let ok = false;
+            try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+            ta.remove();
+            return ok;
+        }
+    }
+
+    async function copyDownloadLink(icon) {
+        const a = icon.closest('a[href]');
+        if (!a) return;
+        const provider = (a.textContent || '').replace(/\s+/g, ' ').trim();
+        const ok = await copyText(a.href);
+        if (ok) {
+            icon.classList.add('fsp-copied');
+            icon.innerHTML = ICON.check;
+            setTimeout(() => {
+                icon.classList.remove('fsp-copied');
+                icon.innerHTML = ICON.download;
+            }, 1400);
+            showToast(`${provider} download link copied to clipboard.`, { tone: 'success', duration: 3000 });
+        } else {
+            showToast('Could not copy the link. Your browser blocked clipboard access.', { tone: 'error' });
+        }
     }
 
     function rehighlightAll() {
@@ -530,7 +614,7 @@
             count.textContent = !total ? '' : visible === total ? plural(total, 'release') : `${visible.toLocaleString()} of ${total.toLocaleString()}`;
             count.classList.toggle('fsp-filtered', visible !== total);
         }
-        state.bar?.classList.toggle('fsp-has-filter', visible !== total);
+        $('fsp-fab')?.classList.toggle('fsp-has-filter', visible !== total);
         const ss = $('f-search-status');
         if (ss) {
             ss.textContent = f.search
@@ -561,6 +645,10 @@
         if (!data) {
             try { data = JSON.parse(localStorage.getItem(LEGACY_FILTERS_KEY) || 'null'); } catch (_) { data = null; }
         }
+        setFilterValues(data);
+    }
+
+    function setFilterValues(data) {
         if (!data || typeof data !== 'object') return;
         for (const id of FILTER_IDS) {
             const el = $(id);
@@ -844,6 +932,20 @@
                     empty: ['No releases found on this listing.', 'warn'],
                 };
                 setStatus(...messages[outcome]);
+                if (!run.quiet) {
+                    const f = readFilters();
+                    const shown = getItems().filter(i => !i.classList.contains('fsp-hidden')).length;
+                    const matchText = f.search || shown !== getItems().length ? ` · ${plural(shown, 'match', 'matches')}` : '';
+                    const retry = ['Try again', () => startScan()];
+                    const toasts = {
+                        done: [`Search complete: ${pages} · ${releases}${matchText}`, run.failed ? 'warn' : 'success', run.failed ? [retry] : []],
+                        stopped: [`Search stopped after ${pages} · ${releases}${matchText}`, 'warn', [['Search again', () => startScan()]]],
+                        error: ['Search failed: the listing could not be loaded.', 'error', [retry]],
+                        empty: ['No releases found on this listing.', 'warn', []],
+                    };
+                    const [text, tone, actions] = toasts[outcome];
+                    showToast(text, { tone, actions });
+                }
             }
         })();
         return run.promise;
@@ -854,8 +956,16 @@
         return state.run?.promise;
     }
 
-    async function clearFilters() {
-        if (state.run) await stopScan();
+    function hasActiveFilters(data) {
+        return FILTER_IDS.some(id => id === 'f-sort' ? data[id] && data[id] !== 'default' : !!data[id]);
+    }
+
+    async function clearFilters({ notify = true } = {}) {
+        const before = collectFilterValues();
+        if (state.run) {
+            state.run.quiet = true; // the scan's own "stopped" toast would be noise here
+            await stopScan();
+        }
         for (const id of FILTER_IDS) {
             const el = $(id);
             if (!el) continue;
@@ -867,6 +977,9 @@
         syncSearchClear();
         setStatus('');
         applyFilters({ save: false });
+        if (notify && hasActiveFilters(before)) {
+            showToast('Filters cleared.', { actions: [['Undo', () => { setFilterValues(before); syncSearchClear(); applyFilters(); }]] });
+        }
     }
 
     // ---------- styles ----------
@@ -933,19 +1046,13 @@ html.fsp-anim #${BAR_ID} { animation: fsp-rise .35s ease-out both; }
 #${BAR_ID} .fsp-logo svg { width: 18px; height: 18px; }
 #${BAR_ID} .fsp-logo:hover { transform: scale(1.06); box-shadow: 0 6px 18px color-mix(in srgb, var(--fsp-a) 50%, transparent); }
 #${BAR_ID} .fsp-logo:active { transform: scale(.95); }
-#${BAR_ID}.fsp-has-filter .fsp-logo::after {
-    content: ""; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%;
-    background: var(--fsp-text); border: 2px solid var(--fsp-bg); opacity: 0; transition: opacity .15s;
-}
-#${BAR_ID}.fsp-collapsed.fsp-has-filter .fsp-logo::after { opacity: 1; }
+/* minimised: the bar is hidden and a floating logo takes its place */
+#${BAR_ID}.fsp-collapsed { display: none !important; }
 
-/* collapsed: just the logo */
-#${BAR_ID}.fsp-collapsed { width: fit-content; padding: 6px; border-radius: 14px; margin-bottom: 14px; }
-#${BAR_ID}.fsp-collapsed :is(.fsp-title, .fsp-count, .fsp-head-actions, .fsp-body, #f-custom-pagination) { display: none !important; }
-#${BAR_ID}.fsp-collapsed .fsp-logo { width: 40px; height: 40px; border-radius: 11px; }
-#${BAR_ID}.fsp-collapsed .fsp-logo svg { width: 20px; height: 20px; }
-html.fsp-anim #${BAR_ID}.fsp-collapsed { animation: fsp-pop .22s ease-out both; }
-@keyframes fsp-pop { from { opacity: 0; transform: scale(.9); } }
+#${BAR_ID} .fsp-version {
+    font-size: 10.5px; font-weight: 700; line-height: 1; padding: 4px 7px; border-radius: 999px; white-space: nowrap;
+    color: var(--fsp-a-text); border: 1px solid var(--fsp-a-edge); background: var(--fsp-a-soft); font-variant-numeric: tabular-nums;
+}
 
 /* Go to menu */
 #${BAR_ID} .fsp-goto { position: relative; }
@@ -1079,17 +1186,6 @@ html.fsp-anim #${BAR_ID} #fsp-support-btn:hover svg { animation: fsp-beat .8s ea
     border: 1px solid var(--fsp-edge-strong); background: var(--fsp-panel); color: var(--fsp-muted);
 }
 #${BAR_ID} .fsp-search:focus-within .fsp-search-end kbd { display: none; }
-#${BAR_ID} .fsp-hintpop {
-    position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; display: none; flex-wrap: wrap; gap: 6px 14px;
-    padding: 8px 12px; border-radius: 10px; border: 1px solid var(--fsp-edge-strong); background: var(--fsp-bg);
-    box-shadow: 0 10px 26px rgba(0,0,0,.25); color: var(--fsp-muted); font-size: 12px; white-space: nowrap;
-}
-#${BAR_ID} .fsp-search:focus-within input:placeholder-shown ~ .fsp-hintpop { display: flex; }
-html.fsp-anim #${BAR_ID} .fsp-search:focus-within input:placeholder-shown ~ .fsp-hintpop { animation: fsp-rise .15s ease-out both; }
-#${BAR_ID} .fsp-hintpop code {
-    font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fsp-a-text);
-    padding: 1px 5px; border-radius: 5px; background: var(--fsp-a-soft);
-}
 #${BAR_ID} .fsp-x {
     width: 24px; height: 24px; padding: 0; margin: 0; display: grid; place-items: center; border: 0; border-radius: 7px;
     background: transparent; color: var(--fsp-muted); cursor: pointer;
@@ -1139,7 +1235,7 @@ html.fsp-anim #${BAR_ID} #f-progress-bar {
 }
 
 /* pagination */
-#${BAR_ID} #f-custom-pagination:not(:empty) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--fsp-edge); }
+#${BAR_ID} #f-custom-pagination:not(:empty) { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--fsp-edge); }
 #${BAR_ID} .fsp-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 #${BAR_ID} .fsp-pages a, #${BAR_ID} .fsp-pages span {
     display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 32px; padding: 0 10px;
@@ -1180,30 +1276,106 @@ html.fsp-anim.fsp-glow .fsp-item:not(.fsp-hidden):hover { transform: translateY(
 .fsp-item.fsp-match { outline: 1px solid var(--fsp-a-edge); outline-offset: 0; }
 html.fsp-anim .fsp-item.fsp-new { animation: fsp-rise .35s ease-out both; }
 .fsp-kw {
-    display: inline-block; padding: 0 6px; margin: 0 1px; border-radius: 999px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline; padding: 0 7px 0 3px; margin: 0 1px; border-radius: 999px; font-weight: 700;
     background: var(--fsp-a-soft); color: var(--fsp-a-text) !important; text-decoration: none !important;
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--fsp-a) 30%, transparent) inset;
 }
 .fsp-kw a, a.fsp-kw { color: var(--fsp-a-text) !important; text-decoration: none !important; }
+.fsp-dl {
+    display: inline-grid; place-items: center; width: 1.35em; height: 1.35em; border-radius: 50%; flex: none; cursor: copy;
+    color: #fff; background: var(--fsp-a); box-shadow: 0 1px 3px color-mix(in srgb, var(--fsp-a) 45%, transparent);
+    transition: transform .12s ease, filter .12s ease, background .15s ease;
+}
+.fsp-dl svg { width: .82em; height: .82em; display: block; }
+.fsp-dl:hover { transform: scale(1.14); filter: brightness(1.1); }
+.fsp-dl:active { transform: scale(.92); }
+.fsp-dl:focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 2px; }
+.fsp-dl.fsp-copied { background: var(--fsp-ok); }
 html.fsp-active:not(.fsp-bar-collapsed) :is(${PAGER_SEL}):not(#${BAR_ID} *) { display: none !important; }
 
-/* toast */
+/* toast (top centre) */
 .fsp-toast {
-    position: fixed; left: 50%; bottom: 22px; z-index: 2147483646; display: flex; align-items: center; gap: 8px;
-    max-width: min(560px, calc(100vw - 24px)); padding: 8px 8px 8px 16px; border-radius: 14px;
-    background: var(--fsp-text); color: var(--fsp-bg); box-shadow: 0 14px 40px rgba(0,0,0,.35);
+    position: fixed; left: 50%; top: 18px; z-index: 2147483646; display: flex; align-items: center; gap: 8px;
+    width: max-content; max-width: min(620px, calc(100vw - 24px)); padding: 8px 8px 8px 12px; border-radius: 14px;
+    background: var(--fsp-bg); color: var(--fsp-text); border: 1px solid var(--fsp-edge-strong);
+    box-shadow: 0 16px 44px rgba(0,0,0,.35), 0 0 0 1px color-mix(in srgb, var(--fsp-a) 10%, transparent);
     font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    opacity: 0; pointer-events: none; transform: translate(-50%, 12px); transition: opacity .2s ease, transform .2s ease;
+    opacity: 0; pointer-events: none; transform: translate(-50%, -14px); transition: opacity .2s ease, transform .22s ease;
+    --fsp-tone: var(--fsp-a);
 }
+.fsp-toast[data-tone="success"] { --fsp-tone: var(--fsp-ok); }
+.fsp-toast[data-tone="warn"] { --fsp-tone: var(--fsp-warn); }
+.fsp-toast[data-tone="error"] { --fsp-tone: var(--fsp-danger); }
 .fsp-toast.fsp-show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
-.fsp-toast span { flex: 1; min-width: 0; }
+.fsp-toast-icon {
+    flex: none; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center;
+    color: var(--fsp-tone); background: color-mix(in srgb, var(--fsp-tone) 15%, transparent);
+}
+.fsp-toast-icon svg { width: 15px; height: 15px; display: block; }
+.fsp-toast span { flex: 1; min-width: 0; font-weight: 550; }
 .fsp-toast button {
     flex: none; height: 30px; padding: 0 12px; margin: 0; border: 0; border-radius: 9px; cursor: pointer;
-    font: inherit; font-weight: 700; background: var(--fsp-a); color: #fff;
+    font: inherit; font-weight: 700; white-space: nowrap;
 }
-.fsp-toast button + button:not(.fsp-toast-x) { background: transparent; color: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fsp-bg) 35%, transparent); }
+.fsp-toast .fsp-toast-main { background: var(--fsp-a); color: #fff; }
+.fsp-toast .fsp-toast-alt { background: transparent; color: var(--fsp-text); box-shadow: inset 0 0 0 1px var(--fsp-edge-strong); }
 .fsp-toast button:hover { filter: brightness(1.1); }
-.fsp-toast .fsp-toast-x { width: 30px; padding: 0; display: grid; place-items: center; background: transparent; color: inherit; opacity: .6; }
+.fsp-toast .fsp-toast-x { width: 30px; padding: 0; display: grid; place-items: center; background: transparent; color: var(--fsp-muted); }
+.fsp-toast .fsp-toast-x:hover { color: var(--fsp-text); }
+
+/* floating minimised logo */
+.fsp-fab {
+    position: fixed; left: 16px; top: 16px; z-index: 2147483645; width: 56px; height: 56px; padding: 0; margin: 0;
+    display: grid; place-items: center; border-radius: 16px; cursor: grab; touch-action: none; user-select: none;
+    border: 1px solid color-mix(in srgb, var(--fsp-a) 35%, var(--fsp-edge)); background: var(--fsp-bg);
+    box-shadow: 0 10px 28px rgba(0,0,0,.35), 0 0 0 4px color-mix(in srgb, var(--fsp-a) 10%, transparent);
+    transition: transform .15s ease, box-shadow .15s ease;
+}
+.fsp-fab[hidden] { display: none !important; }
+html.fsp-anim .fsp-fab:not([hidden]) { animation: fsp-pop .22s ease-out both; }
+@keyframes fsp-pop { from { opacity: 0; transform: scale(.85); } }
+.fsp-fab:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(0,0,0,.4), 0 0 0 5px color-mix(in srgb, var(--fsp-a) 18%, transparent); }
+.fsp-fab:focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 3px; }
+.fsp-fab.fsp-dragging { cursor: grabbing; transform: scale(1.06); transition: none; }
+.fsp-fab-logo {
+    width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; color: #fff;
+    background: linear-gradient(135deg, var(--fsp-a-hi), var(--fsp-a));
+}
+.fsp-fab-logo svg { width: 21px; height: 21px; display: block; }
+.fsp-fab-arrow {
+    position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--fsp-text); color: var(--fsp-bg); border: 2px solid var(--fsp-bg); box-shadow: 0 2px 6px rgba(0,0,0,.3);
+    transition: transform .15s ease;
+}
+.fsp-fab-arrow svg { width: 11px; height: 11px; display: block; }
+.fsp-fab:hover .fsp-fab-arrow { transform: scale(1.12); }
+.fsp-fab-dot {
+    position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--fsp-a); border: 2px solid var(--fsp-bg); display: none;
+}
+.fsp-fab.fsp-has-filter .fsp-fab-dot { display: block; }
+
+/* search tips (expandable) */
+#${BAR_ID} .fsp-help { margin-top: 10px; font-size: 12.5px; }
+#${BAR_ID} .fsp-help summary {
+    display: inline-flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; user-select: none;
+    color: var(--fsp-muted); font-weight: 650; padding: 3px 8px 3px 4px; border-radius: 8px; transition: color .15s, background .15s;
+}
+#${BAR_ID} .fsp-help summary::-webkit-details-marker { display: none; }
+#${BAR_ID} .fsp-help summary:hover { color: var(--fsp-text); background: var(--fsp-field); }
+#${BAR_ID} .fsp-help .fsp-chev { display: grid; }
+#${BAR_ID} .fsp-help .fsp-chev svg { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform .2s; }
+#${BAR_ID} .fsp-help[open] .fsp-chev svg { transform: none; }
+#${BAR_ID} .fsp-help-body {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 18px; margin: 8px 0 4px;
+    padding: 12px 14px; border-radius: 12px; background: var(--fsp-panel); border: 1px solid var(--fsp-edge); color: var(--fsp-muted);
+}
+html.fsp-anim #${BAR_ID} .fsp-help[open] .fsp-help-body { animation: fsp-rise .18s ease-out both; }
+#${BAR_ID} .fsp-help-body b { color: var(--fsp-text); }
+#${BAR_ID} .fsp-help-body code {
+    font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fsp-a-text);
+    padding: 1px 5px; border-radius: 5px; background: var(--fsp-a-soft);
+}
 .fsp-toast .fsp-toast-x:hover { opacity: 1; }
 .fsp-toast .fsp-toast-x svg { width: 14px; height: 14px; }
 
@@ -1240,8 +1412,9 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         bar.innerHTML = `
 <div class="fsp-head">
     <div class="fsp-brand">
-        <button type="button" class="fsp-logo" id="fsp-logo" title="Collapse to logo" aria-label="Collapse ${SCRIPT_NAME}" aria-expanded="true" aria-controls="fsp-body">${ICON.search}</button>
+        <button type="button" class="fsp-logo" id="fsp-logo" title="Minimise to a floating logo" aria-label="Minimise ${SCRIPT_NAME}">${ICON.search}</button>
         <span class="fsp-title">${SCRIPT_NAME}</span>
+        <span class="fsp-version" title="Installed version">v${escapeHTML(VERSION)}</span>
         <span class="fsp-count" id="fsp-count" aria-live="polite"></span>
     </div>
     <div class="fsp-head-actions">
@@ -1252,7 +1425,7 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
                 ${gotoItems}
             </div>
         </div>
-        <button type="button" class="fsp-icon" id="fsp-collapse" title="Collapse to logo" aria-label="Collapse to logo">${ICON.collapse}</button>
+        <button type="button" class="fsp-icon" id="fsp-collapse" title="Minimise to a floating logo" aria-label="Minimise to a floating logo">${ICON.collapse}</button>
         <button type="button" class="fsp-icon" id="fsp-support-btn" title="Support development" aria-label="Support development">${ICON.heart}</button>
         <button type="button" class="fsp-icon" id="fsp-settings-btn" title="Settings (Alt+Shift+R)" aria-label="Settings">${ICON.cog}</button>
     </div>
@@ -1285,16 +1458,11 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
     <div class="fsp-row">
         <div class="fsp-search">
             ${ICON.search}
-            <input type="text" id="f-search" placeholder="Search releases…" autocomplete="off" spellcheck="false" aria-label="Search releases" aria-describedby="fsp-search-hint">
+            <input type="text" id="f-search" placeholder="Search releases…" autocomplete="off" spellcheck="false" aria-label="Search releases">
             <span class="fsp-search-end">
                 <kbd title="Press / to jump here">/</kbd>
                 <button type="button" class="fsp-x" id="fsp-search-clear" title="Clear search (Esc)" aria-label="Clear search" hidden>${ICON.close}</button>
             </span>
-            <div class="fsp-hintpop" id="fsp-search-hint">
-                <span><kbd>Enter</kbd> scan every page</span>
-                <span><code>-cam</code> hide a word</span>
-                <span><code>"web-dl"</code> exact phrase</span>
-            </div>
         </div>
         <div class="fsp-actions">
             <button type="button" id="f-stop-loading" class="fsp-btn fsp-btn-warn" hidden>Stop</button>
@@ -1302,6 +1470,16 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
             <button type="button" id="f-clear" class="fsp-btn fsp-btn-danger" title="Reset every filter">Clear</button>
         </div>
     </div>
+    <details class="fsp-help" id="fsp-help">
+        <summary><i class="fsp-chev">${ICON.chevron}</i>Search tips</summary>
+        <div class="fsp-help-body">
+            <div><b>Type</b> to filter the releases already loaded. Dots, dashes and spaces are ignored, so <code>spider man</code> finds <code>Spider-Man</code>.</div>
+            <div><b>Search</b> or <kbd>Enter</kbd> scans every page of this listing.</div>
+            <div><code>-cam</code> hides releases containing a word.</div>
+            <div><code>"web-dl"</code> must appear exactly as written.</div>
+            <div><kbd>/</kbd> jumps to the search box from anywhere, <kbd>Esc</kbd> clears it.</div>
+        </div>
+    </details>
     <div class="fsp-status-row" hidden>
         <span id="f-load-status" class="fsp-status" role="status"></span>
         <span id="f-search-status" class="fsp-search-status" hidden></span>
@@ -1343,17 +1521,13 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         bar.querySelector('#f-clear').addEventListener('click', () => clearFilters());
         bar.querySelector('#fsp-settings-btn').addEventListener('click', e => openPanel('settings', e.currentTarget));
         bar.querySelector('#fsp-support-btn').addEventListener('click', e => openPanel('support', e.currentTarget));
-        bar.querySelector('#fsp-collapse').addEventListener('click', () => {
-            setSetting('collapsed', true);
-            $('fsp-logo')?.focus();
-        });
-        bar.querySelector('#fsp-logo').addEventListener('click', () => setSetting('collapsed', !settings.collapsed));
+        bar.querySelector('#fsp-collapse').addEventListener('click', collapseBar);
+        bar.querySelector('#fsp-logo').addEventListener('click', collapseBar);
         bar.querySelector('#fsp-tip-close').addEventListener('click', () => {
             setSetting('showTip', false);
-            showToast('Tip hidden. Turn it back on in Settings → Behaviour.', [
-                ['Settings', () => openPanel('settings')],
-                ['Undo', () => setSetting('showTip', true)],
-            ]);
+            showToast('Tip hidden. Turn it back on in Settings → Behaviour.', {
+                actions: [['Settings', () => openPanel('settings')], ['Undo', () => setSetting('showTip', true)]],
+            });
         });
         bindGotoMenu(bar);
         bar.querySelector('#fsp-search-clear').addEventListener('click', () => {
@@ -1410,45 +1584,156 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         }, true);
     }
 
-    // ---------- toast (page level) ----------
+    // ---------- toast (page level, top centre) ----------
     let pageToastTimer = 0;
-    function showToast(text, actions = []) {
+    const TOAST_ICONS = { info: 'info', success: 'check', warn: 'warn', error: 'warn' };
+    function showToast(text, { tone = 'info', actions = [], duration = 5500 } = {}) {
         let toast = $('fsp-toast');
         if (!toast) {
             toast = document.createElement('div');
             toast.id = 'fsp-toast';
             toast.className = 'fsp-toast';
             toast.setAttribute('role', 'status');
+            toast.setAttribute('aria-live', 'polite');
             document.body.append(toast);
         }
+        toast.dataset.tone = tone;
         toast.replaceChildren();
+        const icon = document.createElement('i');
+        icon.className = 'fsp-toast-icon';
+        icon.innerHTML = ICON[TOAST_ICONS[tone] || 'info'];
         const msg = document.createElement('span');
         msg.textContent = text;
-        toast.append(msg);
-        for (const [label, fn] of actions) {
+        toast.append(icon, msg);
+        const hide = () => {
+            clearTimeout(pageToastTimer);
+            toast.classList.remove('fsp-show');
+        };
+        actions.forEach(([label, fn], i) => {
             const b = document.createElement('button');
             b.type = 'button';
+            b.className = i === 0 ? 'fsp-toast-main' : 'fsp-toast-alt';
             b.textContent = label;
             b.addEventListener('click', () => { hide(); fn(); });
             toast.append(b);
-        }
+        });
         const close = document.createElement('button');
         close.type = 'button';
         close.className = 'fsp-toast-x';
         close.setAttribute('aria-label', 'Dismiss');
         close.innerHTML = ICON.close;
-        close.addEventListener('click', () => hide());
+        close.addEventListener('click', hide);
         toast.append(close);
-        function hide() {
-            clearTimeout(pageToastTimer);
-            toast.classList.remove('fsp-show');
-        }
+        toast.classList.remove('fsp-show');
         void toast.offsetWidth; // restart the entrance transition
         toast.classList.add('fsp-show');
         clearTimeout(pageToastTimer);
-        pageToastTimer = setTimeout(hide, 6500);
+        pageToastTimer = setTimeout(hide, duration);
         toast.onmouseenter = () => clearTimeout(pageToastTimer);
         toast.onmouseleave = () => { pageToastTimer = setTimeout(hide, 2500); };
+    }
+
+    // ---------- minimised logo (floating, draggable) ----------
+    function buildFab() {
+        const fab = document.createElement('button');
+        fab.type = 'button';
+        fab.id = 'fsp-fab';
+        fab.className = 'fsp-fab';
+        fab.hidden = true;
+        fab.title = `Expand ${SCRIPT_NAME} · drag to move`;
+        fab.setAttribute('aria-label', `Expand ${SCRIPT_NAME}`);
+        fab.innerHTML = `<span class="fsp-fab-logo">${ICON.search}</span><span class="fsp-fab-arrow">${ICON.expand}</span><span class="fsp-fab-dot"></span>`;
+        document.body.append(fab);
+
+        let drag = null;
+        fab.addEventListener('pointerdown', e => {
+            if (e.button !== 0) return;
+            delete fab.dataset.justDragged;
+            const cur = fabXY();
+            drag = { id: e.pointerId, dx: e.clientX - cur.x, dy: e.clientY - cur.y, sx: e.clientX, sy: e.clientY, moved: false };
+            fab.setPointerCapture(e.pointerId);
+        });
+        fab.addEventListener('pointermove', e => {
+            if (!drag || e.pointerId !== drag.id) return;
+            if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+            drag.moved = true;
+            fab.classList.add('fsp-dragging');
+            placeFab(e.clientX - drag.dx, e.clientY - drag.dy);
+        });
+        const end = e => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const moved = drag.moved;
+            drag = null;
+            fab.classList.remove('fsp-dragging');
+            if (moved) {
+                saveFabPos();
+                fab.dataset.justDragged = '1'; // swallow the click that follows a drag (reset on the next press)
+            }
+        };
+        fab.addEventListener('pointerup', end);
+        fab.addEventListener('pointercancel', end);
+        fab.addEventListener('click', () => {
+            if (fab.dataset.justDragged) {
+                delete fab.dataset.justDragged;
+                return;
+            }
+            expandBar();
+        });
+        fab.addEventListener('keydown', e => {
+            const step = e.shiftKey ? 40 : 10;
+            const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+            if (!moves[e.key]) return;
+            e.preventDefault();
+            const cur = fabXY();
+            placeFab(cur.x + moves[e.key][0], cur.y + moves[e.key][1]);
+            saveFabPos();
+        });
+        addEventListener('resize', () => { if (!fab.hidden) positionFab(); });
+        return fab;
+    }
+
+    // The position we set, not the measured box (hover lifts it a couple of pixels).
+    function fabXY() {
+        const fab = $('fsp-fab');
+        return { x: parseFloat(fab?.style.left) || 16, y: parseFloat(fab?.style.top) || 16 };
+    }
+
+    function saveFabPos() {
+        const { x, y } = fabXY();
+        setSetting('fabPos', { x: Math.round(x), y: Math.round(y) });
+    }
+
+    function placeFab(x, y) {
+        const fab = $('fsp-fab');
+        if (!fab) return;
+        const pad = 8;
+        const w = fab.offsetWidth || 56;
+        const h = fab.offsetHeight || 56;
+        fab.style.left = `${Math.min(Math.max(pad, x), innerWidth - w - pad)}px`;
+        fab.style.top = `${Math.min(Math.max(pad, y), innerHeight - h - pad)}px`;
+    }
+
+    function positionFab() {
+        const pos = settings.fabPos || { x: 16, y: 16 };
+        placeFab(pos.x, pos.y);
+    }
+
+    function collapseBar() {
+        setSetting('collapsed', true);
+        $('fsp-fab')?.focus({ preventScroll: true });
+        if (!settings.fabHintShown) {
+            setSetting('fabHintShown', true);
+            showToast('Minimised. Drag the logo anywhere, and click it to bring the bar back.', { duration: 7000 });
+        }
+    }
+
+    function expandBar() {
+        setSetting('collapsed', false);
+        const bar = state.bar;
+        if (!bar) return;
+        const r = bar.getBoundingClientRect();
+        if (r.top < 0 || r.top > innerHeight - 80) bar.scrollIntoView({ behavior: settings.animations && !reducedMotion.matches ? 'smooth' : 'auto', block: 'start' });
+        $('fsp-logo')?.focus({ preventScroll: true });
     }
 
     function initBar(items) {
@@ -1462,6 +1747,7 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         state.bar = bar;
         state.grid.before(bar);
         bar.after(buildEmptyState());
+        buildFab();
         $('fsp-empty-clear').addEventListener('click', () => clearFilters());
         document.documentElement.classList.add('fsp-active');
 
@@ -1688,9 +1974,9 @@ kbd {
 
     <div class="card">
         <div class="label">Highlighting</div>
-        ${sw('highlight', 'Highlight host words', 'Turns matching link labels into accent pills')}
+        ${sw('highlight', 'Highlight download links', 'Provider links in each post become pills with a copy-link button')}
         <div class="opt stack">
-            <input type="text" class="field" data-keywords value="${escapeHTML(settings.keywords)}" placeholder="rapidgator, nitroflare, torrent" aria-label="Words to highlight, separated by commas" spellcheck="false">
+            <input type="text" class="field" data-keywords value="${escapeHTML(settings.keywords)}" placeholder="rapidgator, nitroflare, uploady, torrent" aria-label="Download providers to highlight, separated by commas" spellcheck="false">
             <div class="pills" id="kw-preview"></div>
         </div>
     </div>
@@ -1891,11 +2177,10 @@ kbd {
         if (state.bar) {
             state.bar.classList.toggle('fsp-collapsed', settings.collapsed);
             html.classList.toggle('fsp-bar-collapsed', settings.collapsed);
-            const logo = $('fsp-logo');
-            if (logo) {
-                logo.setAttribute('aria-expanded', String(!settings.collapsed));
-                logo.title = settings.collapsed ? `Expand ${SCRIPT_NAME}` : 'Collapse to logo';
-                logo.setAttribute('aria-label', logo.title);
+            const fab = $('fsp-fab');
+            if (fab) {
+                fab.hidden = !settings.collapsed;
+                if (settings.collapsed) positionFab();
             }
             const tip = $('fsp-tip');
             if (tip) tip.hidden = !settings.showTip;
@@ -1912,6 +2197,27 @@ kbd {
 
     // ---------- global listeners ----------
     function bindGlobal() {
+        // Download icon: copy the link instead of following it. Registered on window in the capture
+        // phase so it runs before the site's own (often ad) click handlers.
+        const dlIcon = e => (e.target instanceof Element ? e.target.closest('.fsp-dl') : null);
+        for (const type of ['pointerdown', 'mousedown', 'mouseup', 'auxclick']) {
+            window.addEventListener(type, e => { if (dlIcon(e)) e.stopImmediatePropagation(); }, true);
+        }
+        window.addEventListener('click', e => {
+            const icon = dlIcon(e);
+            if (!icon) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            copyDownloadLink(icon);
+        }, true);
+        window.addEventListener('keydown', e => {
+            const icon = dlIcon(e);
+            if (!icon || (e.key !== 'Enter' && e.key !== ' ')) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            copyDownloadLink(icon);
+        }, true);
+
         // Open releases in a new tab, decided at click time so the setting applies instantly.
         document.addEventListener('click', e => {
             if (!settings.newTab || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -1931,7 +2237,7 @@ kbd {
                 const search = $('f-search');
                 if (!search) return;
                 e.preventDefault();
-                if (settings.collapsed) setSetting('collapsed', false);
+                if (settings.collapsed) expandBar();
                 search.focus();
                 search.select();
             }

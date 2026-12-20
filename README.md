@@ -19,8 +19,9 @@ Built for people who want to find releases faster without fighting the default l
 - 🎛️ **Filters**: Dolby Vision, HDR, resolution, minimum rating, size range and release group
 - ↕️ **Sorting**: highest rated, largest, smallest or title A–Z
 - 🎨 **Light / dark / auto themes** with 8 accent colours, or any colour you pick
-- ⚙️ **Settings panel**, a 🧭 **Go to** menu, and a bar that **collapses down to its logo**
-- 🔗 **Host word highlighting** (Rapidgator, Nitroflare, Torrent, or your own list)
+- ⚙️ **Settings panel**, a 🧭 **Go to** menu, and a bar that **minimises to a floating, draggable logo**
+- 🔔 **Notifications** when a search finishes, stops or fails, with handy actions like **Undo** and **Try again**
+- 📥 **Download link pills** for RAPiDGATOR, NiTROFLARE, UPLOADY and Torrent (or your own list), with a **one-click copy-link** button
 - ⌨️ **Keyboard shortcuts**, and **settings shared** across every RLSBB mirror and open tab
 
 ---
@@ -34,6 +35,8 @@ Built for people who want to find releases faster without fighting the default l
 - **Scan limit:** optionally cap how many pages a scan covers.
 
 ### 🔤 Smart Search
+Click **Search tips** under the search box for a quick reminder of everything below.
+
 | You type | It finds |
 | --- | --- |
 | `spider man 2160p` | Words in that order, ignoring dots, dashes and spaces (finds `Spider-Man.2160p`) |
@@ -51,21 +54,36 @@ Matching ignores case and accents.
 - **Sort:** site order, highest rated, largest first, smallest first, title A–Z
 - A **live count** in the header ("12 of 240") and a friendly **empty state** with a one-click **Clear filters**
 
+### 📥 Download Links
+Download links in each post (**RAPiDGATOR**, **NiTROFLARE**, **UPLOADY** and **Torrent** by default) become accent pills with a download symbol on the left.
+- **Click the symbol** to copy the download link to your clipboard. It turns into a green check and a notification confirms the copy. Keyboard users can press <kbd>Enter</kbd> on it.
+- **Click the name** to open the link as normal.
+- Only real download links inside a release post are highlighted. Provider names in plain text or sentences, post titles, tags, comments and sidebars are ignored, and so are links like `Torrent Search`. Labels such as `RAPiDGATOR Backup` still count.
+- Change the provider list in **Settings → Highlighting**.
+
 ### 🧭 Go To Menu
 A quick-jump menu in the top right takes you to **Home**, **Movies** or **TV Shows**, with the page you're on marked *You're here*. The entries are real links, so middle-click opens them in a new tab.
 
-### 🪄 Collapse to Logo
-The ⌃ button shrinks the whole bar down to just its logo, and the site's own pagination comes back. A small dot on the logo shows when filters are hiding releases. Click the logo to bring the bar back.
+### 🪄 Minimise to a Floating Logo
+The ⌃ button (or clicking the bar's logo) hides the bar and leaves a small floating square in the top left: the logo with a little expand arrow. **Drag it anywhere** on the screen (arrow keys work too) and it remembers the spot. The site's own pagination comes back while minimised, and a dot on the logo shows when filters are hiding releases. Click the logo to bring the bar back.
+
+### 🔔 Notifications
+Toasts at the top of the page keep you posted:
+- **Search complete**: pages scanned, releases found and matches (with **Try again** if any pages failed)
+- **Search stopped**: how far it got, with **Search again**
+- **Search failed**: with **Try again**
+- **Filters cleared**: with **Undo**
+- **Tip hidden**: with a shortcut to **Settings** and **Undo**
 
 ### ⚙️ Settings
-Open settings with the ⚙️ cog in the top right, from your userscript manager's menu (Tampermonkey / Violentmonkey), or with <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd>. Changes apply instantly and save automatically. The current version is shown as a pill in the header.
+Open settings with the ⚙️ cog in the top right, from your userscript manager's menu (Tampermonkey / Violentmonkey), or with <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd>. Changes apply instantly and save automatically. The installed version is shown as a pill in the main bar and in the settings header.
 
 | Section | Options |
 | --- | --- |
 | **Appearance** | Theme (Auto / Dark / Light) · Accent colour (8 presets or custom) · Animations · Glow effects · Compact layout |
 | **Behaviour** | Remember filters · Open releases in a new tab · Show the tip banner · Hide unrated releases · Hide releases with no size |
 | **Page scanning** | Pages to scan (0 = every page) · Parallel requests (1–6) |
-| **Highlighting** | Highlight host words on / off · Edit the list of words |
+| **Highlighting** | Highlight download links on / off · Edit the list of providers |
 | **Reset** | Restore all defaults |
 
 Settings are shared by every RLSBB mirror and stay in step across open tabs. Your system's reduced-motion setting is respected.
@@ -136,7 +154,7 @@ Upgrading from v1? Your saved filters carry over automatically.
 3. Narrow down with DV / HDR, resolution, rating, size or group, and pick a sort order.
 4. Press **Search** (or <kbd>Enter</kbd>) to scan every page of the listing. Press **Stop** to end early.
 5. Press **Clear** to reset all filters.
-6. Click ⚙️ for settings, ❤️ to support development, or ⌃ to collapse the bar to its logo.
+6. Click ⚙️ for settings, ❤️ to support development, or ⌃ to minimise the bar to a floating logo you can drag anywhere.
 
 ---
 
