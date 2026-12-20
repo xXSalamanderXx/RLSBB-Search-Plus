@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.1.0
+// @version      2.2.0
 // @description  Fast filtering, live search, parallel page scanning, sorting, filter presets, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.1.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.2.0';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -51,21 +51,32 @@
         ['Blue', '#3b82f6'], ['Teal', '#14b8a6'], ['Green', '#22c55e'], ['Gold', '#eab308'],
     ];
 
+    // Filters that "Remember filters" can keep, each with the inputs it covers.
+    const REMEMBER = [
+        ['dv', 'Dolby Vision', ['f-dv']], ['hdr', 'HDR', ['f-hdr']], ['res', 'Resolution', ['f-res']],
+        ['rating', 'Rating', ['f-rating']], ['size', 'Size', ['f-minsize', 'f-maxsize']], ['group', 'Release group', ['f-group']],
+        ['sort', 'Sort', ['f-sort']], ['search', 'Search text', ['f-search']],
+    ];
+
     const DEFAULTS = Object.freeze({
         theme: 'dark',           // auto | dark | light
         accent: '#ff7a00',
         animations: true,
         glow: true,
         compact: false,
+        sticky: true,            // the bar stays on screen while scrolling, trimmed to the essentials
         collapsed: false,
         fabPos: null,            // { x, y } of the minimised logo, in px from the top left
         fabHintShown: false,
         showTip: true,
         rememberFilters: true,
+        remember: Object.freeze(Object.fromEntries(REMEMBER.map(([k]) => [k, true]))),
         newTab: false,
         hideUnrated: true,       // v1 behaviour: a minimum rating hides releases with no rating
         hideUnsized: false,      // v1 behaviour: size limits keep releases with no size
-        maxPages: 0,             // 0 = every page
+        cardTools: true,         // IMDb and Trailer buttons on every release
+        maxPages: 0,             // 0 = every page (up to scanCap when the total is unknown)
+        scanCap: 100,
         concurrency: 3,
         highlight: true,
         keywords: 'rapidgator, nitroflare, uploady, torrent',
@@ -73,7 +84,18 @@
 
     const FILTER_IDS = ['f-dv', 'f-hdr', 'f-res', 'f-rating', 'f-minsize', 'f-maxsize', 'f-group', 'f-sort', 'f-search'];
     const RESOLUTIONS = ['2160p', '1440p', '1080p', '720p', '576p', '480p', '360p'];
-    const SORTS = [['default', 'Site order'], ['rating', 'Highest rated'], ['size-desc', 'Largest first'], ['size-asc', 'Smallest first'], ['title', 'Title A–Z']];
+    const SORTS = [
+        ['default', 'Site order'], ['title', 'Name A–Z'], ['title-desc', 'Name Z–A'], ['rating', 'Highest rated'],
+        ['year', 'Newest year'], ['size-desc', 'Largest first'], ['size-asc', 'Smallest first'],
+    ];
+    // Colours for the download pills (the same as HD-Encode Search+). Anything else uses the accent.
+    const HOST_COLORS = {
+        rapidgator: ['Rapidgator', '#00b4d8'], nitroflare: ['Nitroflare', '#f59e0b'], uploady: ['Uploady', '#2dd4bf'],
+        torrent: ['Torrent', '#84cc16'], mega: ['Mega', '#e74c3c'], '1fichier': ['1Fichier', '#8b5cf6'],
+        uploadgig: ['Uploadgig', '#22c55e'], katfile: ['Katfile', '#ec4899'], filefox: ['Filefox', '#f97316'],
+        ddownload: ['DDL', '#8b949e'], turbobit: ['Turbobit', '#0ea5e9'], fikper: ['Fikper', '#a3e635'],
+    };
+    const hostColor = word => HOST_COLORS[String(word).toLowerCase().replace(/\s+/g, '')];
     const CATEGORIES = [['Home', '', 'home'], ['Movies', 'category/movies/', 'film'], ['TV Shows', 'category/tv-shows/', 'tv']];
 
     const POST_SEL = 'article.post, article.hentry, article[id^="post-"], .post[id^="post-"], .post.hentry';
@@ -82,11 +104,10 @@
     const GRID_CANDIDATES = ['.posts', '.post-list', '.entries', '.archive-posts', '.blog-posts', '.content-area', '#content', '#main', 'main'];
     const DL_TIP = 'Click the symbol to copy the download link to clipboard.';
     // Parts of a post that never hold download links.
-    const NOT_DOWNLOAD_AREA = 'aside, nav, header, footer, .sidebar, .widget, #comments, .comments, .comment, .commentlist, .related, .related-posts, .postmeta, .post-meta, .entry-meta, .postSubTitle, .tags, .post-tags, .categories, .entry-title, .postTitle, .post-title';
+    const NOT_DOWNLOAD_AREA = '.fsp-ui, aside, nav, header, footer, .sidebar, .widget, #comments, .comments, .comment, .commentlist, .related, .related-posts, .postmeta, .post-meta, .entry-meta, .postSubTitle, .tags, .post-tags, .categories, .entry-title, .postTitle, .post-title';
     // Words allowed next to a provider name in a download label, e.g. "RAPiDGATOR Backup".
     const DL_EXTRA_WORD = /^(backup|mirror|alt|alternative|part|pt|cd|disc|disk|link|links|dl|download|single|file|rar|zip|premium|\d+|[ivx]{1,4}|#\d+)$/i;
     const SKIP_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
-    const UNBOUNDED_PAGE_CAP = 500; // safety cap when the pager does not say how many pages exist
 
     const ICON = {
         search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>',
@@ -109,6 +130,8 @@
         bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>',
         trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
         plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+        play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
+        imdb: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="3" fill="#f5c518"/><path fill="#000" d="M5 9h1.6v6H5zM7.6 9h2l.5 3 .5-3h2v6h-1.4v-4l-.7 4h-.8l-.7-4v4H7.6zM13.6 9h2.1c1.2 0 1.7.6 1.7 1.6v2.8c0 1-.5 1.6-1.7 1.6h-2.1zm1.5 1.1v3.8c.6 0 .8-.1.8-.6v-2.6c0-.5-.2-.6-.8-.6zM18.2 9h1.4v1.9c.3-.3.6-.4 1-.4.6 0 .9.4.9 1v2.6c0 .6-.3 1-.9 1-.4 0-.8-.2-1-.5l-.1.4h-1.3zm1.4 2.6v2.3c0 .2.1.3.3.3s.3-.1.3-.3v-2.3c0-.2-.1-.3-.3-.3s-.3.1-.3.3z"/></svg>',
         reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
     };
 
@@ -172,6 +195,8 @@
         if (!['auto', 'dark', 'light'].includes(s.theme)) s.theme = DEFAULTS.theme;
         if (!/^#[0-9a-f]{6}$/i.test(s.accent)) s.accent = DEFAULTS.accent;
         s.maxPages = clampInt(s.maxPages, 0, 9999, DEFAULTS.maxPages);
+        s.scanCap = clampInt(s.scanCap, 10, 2000, DEFAULTS.scanCap);
+        s.remember = { ...DEFAULTS.remember, ...(s.remember && typeof s.remember === 'object' ? s.remember : {}) };
         s.concurrency = clampInt(s.concurrency, 1, 6, DEFAULTS.concurrency);
         if (typeof s.keywords !== 'string') s.keywords = DEFAULTS.keywords;
         // Anyone still on the old default list gets the new providers too.
@@ -333,6 +358,25 @@
         return titleEl?.href || node.querySelector('a[rel="bookmark"]')?.href || (titleEl?.textContent || node.textContent || '').trim().slice(0, 300);
     }
 
+    function parseYear(title) {
+        // The last plausible year is the release year: "1917.2019", "Blade.Runner.2049.2017", "Wonder.Woman.1984.2020".
+        const latest = new Date().getFullYear() + 1;
+        const years = [...title.matchAll(/(?:^|[\s.(_-])((?:19|20)\d{2})(?=$|[\s.)_-])/g)].map(m => +m[1]).filter(y => y <= latest);
+        return years.length ? years[years.length - 1] : null;
+    }
+
+    // "The.Cat.In.The.Hat.2003.1080p.WEB-DL..." -> "The Cat In The Hat 2003", for sorting and IMDb / YouTube searches.
+    function cleanTitle(raw) {
+        let t = raw.replace(/\[.*?\]/g, ' ').replace(/[._]/g, ' ').replace(/\((\d{4})\)/g, ' $1 ');
+        const se = t.match(/^(.+?)\s+S\d{1,2}(?:E\d{1,3})?\b/i);
+        if (se) t = se[1];
+        else t = t.replace(/^(.+?)\b(1[89]\d{2}|20\d{2})\b.*/, '$1$2');
+        t = t.replace(/\b(2160p|1440p|1080p|720p|576p|480p|4k|uhd|web-?dl|webrip|web|bluray|blu-ray|bdrip|brrip|hdtv|remux|x264|x265|h ?26[45]|hevc|ddp?\d?|aac|ac3|dts|complete|season)\b.*$/i, '');
+        t = t.replace(/\s+/g, ' ').replace(/[\s–—-]+$/, '').trim();
+        return t.split(' ').map(w => (/^[ivx]{1,4}$/i.test(w) && w.length > 1 ? w.toUpperCase()
+            : /^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join(' ');
+    }
+
     function getMeta(item) {
         let m = metaCache.get(item);
         if (m) return m;
@@ -340,10 +384,16 @@
         const title = (titleEl?.textContent || '').trim();
         const text = collectText(item);
         const norm = normalize(text);
+        const clean = title ? cleanTitle(title) : '';
+        const imdb = [...item.querySelectorAll('a[href*="imdb.com/title/tt"]')].find(a => !a.closest('.fsp-ui'))?.href || '';
         m = {
             key: itemKey(item, titleEl),
             title,
             titleNorm: normalize(title),
+            clean,
+            sortName: normalize(clean || title),
+            year: title ? parseYear(title) : null,
+            imdb: /^https?:/i.test(imdb) ? imdb : '',
             norm,
             squeezed: squeeze(norm),
             dv: /\b(dolby[\s.]*vision|dovi|dv)\b/.test(norm),
@@ -367,6 +417,23 @@
             item.style.removeProperty('display'); // v1 hid cards inline
         }
         if (m.hlSig !== state.hlSig) highlightItem(item, m);
+        if (state.bar) injectCardTools(item, m);
+    }
+
+    // IMDb and Trailer buttons under the release title.
+    function injectCardTools(item, m) {
+        if (item.querySelector('.fsp-cardbar')) return;
+        const heading = item.querySelector(TITLE_SEL)?.closest('h1, h2, h3, .entry-title, .post-title, .title');
+        if (!heading || !(m.clean || m.title)) return;
+        const name = m.clean || m.title;
+        const imdb = m.imdb || `https://www.imdb.com/find/?q=${encodeURIComponent(name)}`;
+        const trailer = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${name} trailer`)}`;
+        const bar = document.createElement('div');
+        bar.className = 'fsp-cardbar fsp-ui';
+        bar.innerHTML = `
+            <a class="fsp-cb fsp-cb-imdb" href="${escapeHTML(imdb)}" target="_blank" rel="noopener noreferrer" title="${m.imdb ? 'Open on IMDb' : 'Search IMDb'}">${ICON.imdb}<span>IMDb</span></a>
+            <a class="fsp-cb" href="${escapeHTML(trailer)}" target="_blank" rel="noopener noreferrer" title="Search YouTube for the trailer">${ICON.play}<span>Trailer</span></a>`;
+        heading.after(bar);
     }
 
     // ---------- host keyword highlighting ----------
@@ -401,12 +468,21 @@
     function highlightItem(item, m = getMeta(item)) {
         const re = state.hlRegex;
         // Undo anything from a previous pass (or from v1, which tagged plain text too).
-        for (const el of item.querySelectorAll('.fsp-kw')) el.classList.remove('fsp-kw');
+        for (const el of item.querySelectorAll('.fsp-kw')) {
+            el.classList.remove('fsp-kw');
+            el.removeAttribute('data-fsp-host');
+            el.style.removeProperty('--fsp-host');
+        }
         for (const icon of item.querySelectorAll('.fsp-dl')) icon.remove();
         if (re) {
             for (const a of item.querySelectorAll('a[href]')) {
                 if (!isDownloadLink(a, re)) continue;
                 a.classList.add('fsp-kw');
+                const host = hostColor((a.textContent || '').match(re)?.[0] || '');
+                if (host) {
+                    a.dataset.fspHost = host[0];
+                    a.style.setProperty('--fsp-host', host[1]);
+                }
                 const icon = document.createElement('span');
                 icon.className = 'fsp-dl';
                 icon.setAttribute('role', 'button');
@@ -587,7 +663,9 @@
         rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1),
         'size-desc': (a, b) => (b.size ?? -1) - (a.size ?? -1),
         'size-asc': (a, b) => (a.size ?? Infinity) - (b.size ?? Infinity),
-        title: (a, b) => a.titleNorm.localeCompare(b.titleNorm),
+        title: (a, b) => a.sortName.localeCompare(b.sortName),
+        'title-desc': (a, b) => b.sortName.localeCompare(a.sortName),
+        year: (a, b) => (b.year ?? -1) - (a.year ?? -1),
     };
 
     function applySort(items, sort) {
@@ -638,8 +716,16 @@
         return data;
     }
 
+    // Only the filters ticked under Settings -> Behaviour -> Remember these are kept.
+    function rememberedValues() {
+        const all = collectFilterValues();
+        const out = {};
+        for (const [key, , ids] of REMEMBER) if (settings.remember[key]) for (const id of ids) out[id] = all[id];
+        return out;
+    }
+
     const saveFiltersSoon = debounce(() => {
-        if (settings.rememberFilters) store.set('filters', collectFilterValues());
+        if (settings.rememberFilters) store.set('filters', rememberedValues());
     }, 400);
 
     function restoreFilters() {
@@ -648,7 +734,10 @@
         if (!data) {
             try { data = JSON.parse(localStorage.getItem(LEGACY_FILTERS_KEY) || 'null'); } catch (_) { data = null; }
         }
-        setFilterValues(data);
+        if (!data || typeof data !== 'object') return;
+        const allowed = {};
+        for (const [key, , ids] of REMEMBER) if (settings.remember[key]) for (const id of ids) if (id in data) allowed[id] = data[id];
+        setFilterValues(allowed);
     }
 
     function setFilterValues(data) {
@@ -671,6 +760,8 @@
     function extractMaxPages(doc) {
         let max = 1;
         for (const link of doc.querySelectorAll('.wp-pagenavi a, .pagination a, .nav-links a, a.page-numbers, .paging-navigation a, a.last')) {
+            // A lone "next" link says there is a next page, not how many pages there are.
+            if (link.matches('.next, .nextpostslink, [rel="next"]')) continue;
             const href = link.getAttribute('href') || '';
             const m = href.match(/\/page\/(\d+)\/?/i) || href.match(/[?&]paged=(\d+)/i);
             if (m) max = Math.max(max, parseInt(m[1], 10) || 1);
@@ -699,9 +790,22 @@
         const wrap = document.createElement('nav');
         wrap.className = 'fsp-pages';
         wrap.setAttribute('aria-label', 'Pages');
+        // A page button is a link, or a span holding no link, that is not itself inside one: RLSBB puts a hidden
+        // "Page " label inside every number (<a><span class="screen-reader-text">Page </span>2</a>).
+        const insideButton = node => {
+            for (let el = node.parentElement; el && el !== source; el = el.parentElement) {
+                if (el.tagName === 'A' || (el.tagName === 'SPAN' && !el.querySelector('a'))) return true;
+            }
+            return false;
+        };
+        const visibleText = node => {
+            const copy = node.cloneNode(true);
+            for (const hidden of copy.querySelectorAll('.screen-reader-text, .meta-nav')) hidden.remove();
+            return (copy.textContent || '').trim();
+        };
         for (const node of source.querySelectorAll('a, span')) {
-            if (node.querySelector('a, span')) continue; // containers, not page buttons
-            const raw = (node.textContent || '').trim();
+            if (insideButton(node) || (node.tagName === 'SPAN' && node.querySelector('a'))) continue;
+            const raw = visibleText(node) || (node.matches('.next, .nextpostslink, .prev, .previouspostslink') ? (node.textContent || '').trim() || '»' : '');
             if (!raw) continue;
             const isLink = node.tagName === 'A';
             const isCurrent = /current|active/i.test(node.className) || node.getAttribute('aria-current') === 'page';
@@ -841,16 +945,16 @@
         if (state.run || !state.bar) return state.run?.promise;
         const controller = new AbortController();
         const { signal } = controller;
-        const run = { controller, loaded: 0, total: 1, failed: 0, promise: null };
+        const run = { controller, loaded: 0, total: 1, capped: false, failed: 0, promise: null, quiet: false };
         state.run = run;
         setScanningUI(true);
         setStatus('Loading page 1…', 'busy');
         setProgress(0.02);
 
         const report = () => {
-            const totalText = run.total >= UNBOUNDED_PAGE_CAP ? '?' : run.total.toLocaleString();
+            const totalText = `${run.capped ? 'up to ' : ''}${run.total.toLocaleString()}`;
             setStatus(`Scanned ${run.loaded.toLocaleString()} of ${totalText} pages · ${plural(getItems().length, 'release')}`, 'busy');
-            setProgress(run.total >= UNBOUNDED_PAGE_CAP ? Math.min(0.95, run.loaded / 40) : run.loaded / run.total);
+            setProgress(run.loaded / run.total);
         };
 
         run.promise = (async () => {
@@ -866,8 +970,12 @@
                 if (pager) state.nativePagerHTML = pager.outerHTML;
                 const found = extractMaxPages(first);
                 const known = found > 1 || !hasNextLink(first);
-                let endPage = known ? found : UNBOUNDED_PAGE_CAP;
-                if (settings.maxPages > 0) endPage = Math.min(endPage, settings.maxPages);
+                // RLSBB's pager shows the real total, which runs to tens of thousands of pages on the home
+                // and category listings: "every page" stops at the safety cap there too.
+                let endPage = known ? Math.min(found, settings.scanCap) : settings.scanCap;
+                run.capped = !known || found > settings.scanCap;
+                run.siteTotal = known ? found : 0;
+                if (settings.maxPages > 0 && settings.maxPages < endPage) { endPage = settings.maxPages; run.capped = false; }
                 run.total = endPage;
 
                 replaceItems(firstItems);
@@ -875,7 +983,7 @@
                 renderPagination();
                 applyFilters({ save: false });
                 report();
-                if (state.bar.getBoundingClientRect().top < 0) state.bar.scrollIntoView({ behavior: settings.animations ? 'smooth' : 'auto', block: 'start' });
+                if (state.bar.getBoundingClientRect().top < 0 && !settings.sticky) state.bar.scrollIntoView({ behavior: settings.animations ? 'smooth' : 'auto', block: 'start' });
 
                 // Fetch in parallel, insert strictly in page order.
                 const done = new Map();
@@ -887,7 +995,7 @@
                         const nodes = done.get(nextToAppend);
                         done.delete(nextToAppend);
                         // An empty page, or one with nothing new (a redirect to page 1), is the end.
-                        if (!nodes || !nodes.length || !appendItems(nodes)) { endPage = nextToAppend - 1; break; }
+                        if (!nodes || !nodes.length || !appendItems(nodes)) { endPage = nextToAppend - 1; run.capped = false; break; }
                         nextToAppend++;
                         run.loaded++;
                         changed = true;
@@ -908,6 +1016,9 @@
                             run.failed++;
                             nodes = [];
                         }
+                        // Nothing exists past a missing or empty page: stop handing out later pages now
+                        // rather than when the in-order flush reaches it.
+                        if (!nodes.length && p <= endPage) { endPage = p - 1; run.capped = false; }
                         done.set(p, nodes);
                         flush();
                     }
@@ -915,6 +1026,7 @@
                 const workers = Math.max(0, Math.min(settings.concurrency, endPage - 1));
                 await Promise.all(Array.from({ length: workers }, worker));
                 if (signal.aborted) outcome = 'stopped';
+                else if (run.capped && run.loaded >= run.total) outcome = 'capped';
             } catch (e) {
                 if (signal.aborted || e?.name === 'AbortError') outcome = 'stopped';
                 else {
@@ -928,8 +1040,10 @@
                 setProgress(null);
                 const releases = plural(getItems().length, 'release');
                 const pages = plural(run.loaded, 'page');
+                const failedText = run.failed ? ` · ${plural(run.failed, 'page')} failed to load` : '';
                 const messages = {
-                    done: [`Scanned ${pages} · ${releases}${run.failed ? ` · ${plural(run.failed, 'page')} failed to load` : ''}`, run.failed ? 'warn' : 'done'],
+                    done: [`Scanned ${pages} · ${releases}${failedText}`, run.failed ? 'warn' : 'done'],
+                    capped: [`Scanned ${pages} (the safety cap${run.siteTotal ? ` of ${run.siteTotal.toLocaleString()}` : ''}) · ${releases}${failedText}`, run.failed ? 'warn' : 'done'],
                     stopped: [`Stopped after ${pages} · ${releases}`, 'warn'],
                     error: ['Could not load the listing. Check your connection and try again.', 'error'],
                     empty: ['No releases found on this listing.', 'warn'],
@@ -942,12 +1056,13 @@
                     const retry = ['Try again', () => startScan()];
                     const toasts = {
                         done: [`Search complete: ${pages} · ${releases}${matchText}`, run.failed ? 'warn' : 'success', run.failed ? [retry] : []],
+                        capped: [`Search complete: ${pages} · ${releases}${matchText}. Stopped at the safety cap; change it in Settings → Page scanning.`, 'success', [['Settings', () => openPanel('settings')]]],
                         stopped: [`Search stopped after ${pages} · ${releases}${matchText}`, 'warn', [['Search again', () => startScan()]]],
                         error: ['Search failed: the listing could not be loaded.', 'error', [retry]],
                         empty: ['No releases found on this listing.', 'warn', []],
                     };
                     const [text, tone, actions] = toasts[outcome];
-                    showToast(text, { tone, actions });
+                    showToast(text, { tone, actions, duration: outcome === 'capped' ? 8000 : 5500 });
                 }
             }
         })();
@@ -1248,6 +1363,33 @@ html.fsp-anim #${BAR_ID} #fsp-support-btn:hover svg { animation: fsp-beat .8s ea
 #${BAR_ID} #f-group { flex: 1 1 170px; max-width: 260px; }
 #${BAR_ID} #f-sort { width: 140px; }
 
+/* sticky bar: it shrinks to the essentials while stuck */
+/* overflow-anchor: the bar's own contents move when it trims itself, so they must never be the
+   element the browser keeps steady while scrolling (that pulled the page back to the top). */
+html.fsp-sticky #${BAR_ID} { position: sticky; top: 10px; overflow-anchor: none; }
+#${BAR_ID}.fsp-stuck { box-shadow: 0 16px 44px rgba(0,0,0,.45); }
+html.fsp-glow #${BAR_ID}.fsp-stuck { box-shadow: 0 16px 44px rgba(0,0,0,.45), 0 0 0 1px color-mix(in srgb, var(--fsp-a) 14%, transparent) inset, 0 0 30px color-mix(in srgb, var(--fsp-a) 18%, transparent); }
+#${BAR_ID}.fsp-stuck .fsp-tip, #${BAR_ID}.fsp-stuck .fsp-label, #${BAR_ID}.fsp-stuck .fsp-help, #${BAR_ID}.fsp-stuck #f-custom-pagination { display: none !important; }
+#${BAR_ID}.fsp-stuck .fsp-body { margin-top: 10px; }
+.fsp-sentinel { display: block; height: 0; margin: 0; padding: 0; border: 0; clear: both; }
+
+/* release tools */
+.fsp-cardbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; font: 600 12px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.fsp-cb {
+    display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; margin: 0; border-radius: 999px;
+    border: 1px solid var(--fsp-edge); background: var(--fsp-field); color: var(--fsp-muted) !important; text-decoration: none !important;
+    font: inherit; cursor: pointer; white-space: nowrap; transition: color .15s, border-color .15s, background .15s, transform .15s;
+}
+.fsp-cb svg { width: 13px; height: 13px; display: block; flex: none; }
+.fsp-cb.fsp-cb-imdb svg { width: 22px; height: 15px; }
+.fsp-cb:hover { color: var(--fsp-text) !important; border-color: var(--fsp-a-edge); background: var(--fsp-field-hover); }
+.fsp-cb:active { transform: scale(.96); }
+.fsp-cb:focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 2px; }
+html.fsp-notools .fsp-cardbar { display: none !important; }
+
+/* host colour ring around the copy symbol */
+.fsp-kw[data-fsp-host] .fsp-dl { box-shadow: 0 0 0 2px color-mix(in srgb, var(--fsp-host, var(--fsp-a)) 85%, transparent); }
+
 /* presets menu */
 #${BAR_ID} .fsp-presets { position: relative; }
 #${BAR_ID} .fsp-presets-btn { height: 34px; }
@@ -1361,6 +1503,7 @@ html.fsp-compact #${BAR_ID} .fsp-row + .fsp-row { margin-top: 8px; }
 html.fsp-compact #${BAR_ID} .fsp-search input, html.fsp-compact #${BAR_ID} .fsp-btn { height: 34px; }
 
 @media (max-width: 760px) {
+    #${BAR_ID} .fsp-brand { flex-wrap: wrap; row-gap: 6px; }
     #${BAR_ID} .fsp-head-actions { width: 100%; }
     #${BAR_ID} .fsp-goto { margin-right: auto; }
     #${BAR_ID} .fsp-actions { width: 100%; }
@@ -1890,6 +2033,47 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         $('fsp-logo')?.focus({ preventScroll: true });
     }
 
+    function watchSticky(bar) {
+        const sentinel = document.createElement('div');
+        sentinel.className = 'fsp-sentinel fsp-ui';
+        sentinel.setAttribute('aria-hidden', 'true');
+        bar.before(sentinel);
+        let top = 0;
+        let queued = false;
+        const measure = () => { top = parseFloat(getComputedStyle(bar).top) || 0; };
+        // Stuck, the bar hides its tip, labels and pager and gets shorter. Give the lost height back as
+        // bottom margin so nothing below it moves: otherwise the browser's scroll anchoring shifts the
+        // page up by that much, which unsticks the bar, which grows back... and the page judders.
+        const setStuck = stuck => {
+            if (!stuck) {
+                bar.classList.remove('fsp-stuck');
+                bar.style.removeProperty('margin-bottom');
+                return;
+            }
+            const full = bar.offsetHeight;
+            const margin = parseFloat(getComputedStyle(bar).marginBottom) || 0;
+            // Measuring the trimmed bar lays the page out once before the margin is back: keep the
+            // browser from anchoring the scroll on that in-between layout.
+            const html = document.documentElement.style;
+            const prev = html.getPropertyValue('overflow-anchor');
+            html.setProperty('overflow-anchor', 'none');
+            bar.classList.add('fsp-stuck');
+            const lost = full - bar.offsetHeight;
+            if (lost > 0) bar.style.setProperty('margin-bottom', `${margin + lost}px`, 'important');
+            void bar.offsetHeight;
+            if (prev) html.setProperty('overflow-anchor', prev); else html.removeProperty('overflow-anchor');
+        };
+        const check = () => {
+            queued = false;
+            const stuck = settings.sticky && !settings.collapsed && sentinel.getBoundingClientRect().top < top - 1;
+            if (stuck !== bar.classList.contains('fsp-stuck')) setStuck(stuck);
+        };
+        state.checkSticky = () => { measure(); check(); };
+        addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(check); } }, { passive: true });
+        addEventListener('resize', state.checkSticky, { passive: true });
+        measure();
+    }
+
     function initBar(items) {
         state.grid = pickResultsGrid(document, items);
         state.listParent = items[0].parentElement;
@@ -1900,6 +2084,7 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         const bar = buildBar();
         state.bar = bar;
         state.grid.before(bar);
+        watchSticky(bar);
         // In the posts column, so it lines up with the releases rather than the full-width bar.
         items[0].before(buildEmptyState());
         buildFab();
@@ -2073,6 +2258,17 @@ kbd {
     position: sticky; bottom: 0; margin-top: 12px; padding: 10px 14px; border-radius: 12px; font-size: 13px;
     background: var(--fsp-text); color: var(--fsp-bg); box-shadow: 0 10px 30px rgba(0,0,0,.35);
 }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; transition: opacity .15s; }
+.chips.off { opacity: .45; pointer-events: none; }
+.chip {
+    padding: 5px 10px; border-radius: 999px; border: 1px solid var(--fsp-edge); background: var(--fsp-bg); color: var(--fsp-muted);
+    font-size: 12px; font-weight: 650; transition: all .15s;
+}
+.chip:hover { color: var(--fsp-text); border-color: var(--fsp-edge-strong); }
+.chip[aria-pressed="true"] { color: var(--fsp-a-text); border-color: var(--fsp-a-edge); background: var(--fsp-a-soft); }
+.pill { display: inline-flex; align-items: center; gap: 5px; }
+.pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--h, var(--fsp-a)); }
+.sub { margin: 4px 0 2px; }
 `;
 
     function settingsHTML() {
@@ -2114,6 +2310,14 @@ kbd {
     <div class="card">
         <div class="label">Behaviour</div>
         ${sw('rememberFilters', 'Remember filters', 'Restore your filters on your next visit, on any RLSBB domain')}
+        <div class="opt stack sub">
+            <small>Remember these:</small>
+            <div class="chips${settings.rememberFilters ? '' : ' off'}" id="remember-chips">
+                ${REMEMBER.map(([k, label]) => `<button type="button" class="chip" data-remember="${k}" aria-pressed="${!!settings.remember[k]}">${label}</button>`).join('')}
+            </div>
+        </div>
+        ${sw('sticky', 'Sticky bar', 'Keeps the bar on screen while you scroll, trimmed to the essentials')}
+        ${sw('cardTools', 'Release tools', 'IMDb and Trailer buttons on every release')}
         ${sw('newTab', 'Open releases in a new tab', 'Keeps your scanned results when you open a release')}
         ${sw('showTip', 'Show the tip banner')}
         ${sw('hideUnrated', 'Hide unrated releases', 'When a minimum rating is set')}
@@ -2124,6 +2328,8 @@ kbd {
         <div class="label">Page scanning</div>
         <label class="opt"><span><b>Pages to scan</b><small>How far Search goes. 0 scans every page.</small></span>
             <input type="number" class="field num" data-number="maxPages" min="0" max="9999" step="1" value="${settings.maxPages}"></label>
+        <label class="opt"><span><b>Safety cap</b><small>Where "every page" stops on very long listings: the home page alone has over 100,000 pages.</small></span>
+            <input type="number" class="field num" data-number="scanCap" min="10" max="2000" step="10" value="${settings.scanCap}"></label>
         <label class="opt"><span><b>Parallel requests</b><small>Higher is faster; lower is gentler on the site.</small></span>
             <span class="range"><input type="range" min="1" max="6" step="1" data-number="concurrency" value="${settings.concurrency}"><output>${settings.concurrency}</output></span></label>
     </div>
@@ -2186,7 +2392,9 @@ kbd {
         const words = settings.keywords.split(/[,\n]/).map(w => w.trim()).filter(Boolean);
         host.innerHTML = !settings.highlight
             ? '<span class="none">Highlighting is off</span>'
-            : words.length ? words.map(w => `<span class="pill">${escapeHTML(w)}</span>`).join('') : '<span class="none">No words yet</span>';
+            : words.length
+                ? words.map(w => `<span class="pill" style="--h:${escapeHTML(hostColor(w)?.[1] || settings.accent)}"><i></i>${escapeHTML(hostColor(w)?.[0] || w)}</span>`).join('')
+                : '<span class="none">No words yet</span>';
     }
 
     let toastTimer = 0;
@@ -2220,12 +2428,20 @@ kbd {
             if (action === 'close') return closePanel();
             if (action === 'support' || action === 'settings') return openPanel(action);
             if (action === 'reset') {
-                const keepCollapsed = settings.collapsed;
-                settings = { ...DEFAULTS, collapsed: keepCollapsed };
+                const keep = { collapsed: settings.collapsed, fabPos: settings.fabPos, fabHintShown: settings.fabHintShown };
+                settings = { ...DEFAULTS, remember: { ...DEFAULTS.remember }, ...keep };
                 store.set('settings', settings);
                 applySettings();
                 renderPanel();
                 panelToast('Settings reset to defaults');
+                return;
+            }
+            const remember = t.closest('[data-remember]')?.dataset.remember;
+            if (remember) {
+                settings.remember = { ...settings.remember, [remember]: !settings.remember[remember] };
+                store.set('settings', settings);
+                t.closest('[data-remember]').setAttribute('aria-pressed', String(settings.remember[remember]));
+                saveFiltersSoon.flush();
                 return;
             }
             const theme = t.closest('[data-theme-value]')?.dataset.themeValue;
@@ -2243,9 +2459,12 @@ kbd {
             if (t.dataset.setting) {
                 setSetting(t.dataset.setting, t.checked);
                 if (t.dataset.setting === 'highlight') renderKeywordPreview();
+                if (t.dataset.setting === 'rememberFilters') root.getElementById('remember-chips')?.classList.toggle('off', !t.checked);
             } else if (t.dataset.number) {
                 const key = t.dataset.number;
-                const value = key === 'maxPages' ? clampInt(t.value, 0, 9999, 0) : clampInt(t.value, 1, 6, 3);
+                const value = key === 'maxPages' ? clampInt(t.value, 0, 9999, DEFAULTS.maxPages)
+                    : key === 'scanCap' ? clampInt(t.value, 10, 2000, DEFAULTS.scanCap)
+                        : clampInt(t.value, 1, 6, DEFAULTS.concurrency);
                 t.value = value;
                 setSetting(key, value);
             } else if (t.hasAttribute('data-keywords')) {
@@ -2332,6 +2551,8 @@ kbd {
         html.classList.toggle('fsp-anim', settings.animations && !reducedMotion.matches);
         html.classList.toggle('fsp-glow', settings.glow);
         html.classList.toggle('fsp-compact', settings.compact);
+        html.classList.toggle('fsp-sticky', settings.sticky);
+        html.classList.toggle('fsp-notools', !settings.cardTools);
 
         if (state.bar) {
             state.bar.classList.toggle('fsp-collapsed', settings.collapsed);
@@ -2343,6 +2564,7 @@ kbd {
             }
             const tip = $('fsp-tip');
             if (tip) tip.hidden = !settings.showTip;
+            state.checkSticky?.();
         }
 
         const wantSig = settings.highlight ? settings.keywords : 'off';

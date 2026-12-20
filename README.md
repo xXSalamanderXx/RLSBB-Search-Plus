@@ -17,12 +17,14 @@ Built for people who want to find releases faster without fighting the default l
 - ⚡ **Fast parallel scanning**: **Search** loads every page of a listing several at a time, in order, with duplicates removed
 - 🔎 **Instant live filtering**: type and the loaded releases filter immediately, even with hundreds of results
 - 🎛️ **Filters**: Dolby Vision, HDR, resolution, minimum rating, size range and release group
-- ↕️ **Sorting**: highest rated, largest, smallest or title A–Z
+- ↕️ **Sorting**: name A–Z / Z–A, highest rated, newest year, largest or smallest
 - 🔖 **Filter presets**: save your favourite filter combinations and apply them in one click
+- 🧰 **Release tools**: **IMDb** and **Trailer** buttons on every release
 - 🎨 **Light / dark / auto themes** with 8 accent colours, or any colour you pick
+- 📌 **Sticky bar** that stays on screen while you scroll
 - ⚙️ **Settings panel**, a 🧭 **Go to** menu, and a bar that **minimises to a floating, draggable logo**
 - 🔔 **Notifications** when a search finishes, stops or fails, with handy actions like **Undo** and **Try again**
-- 📥 **Download link pills** for RAPiDGATOR, NiTROFLARE, UPLOADY and Torrent (or your own list), with a **one-click copy-link** button
+- 📥 **Download link pills** in each host's colour for RAPiDGATOR, NiTROFLARE, UPLOADY and Torrent (or your own list), with a **one-click copy-link** button
 - ⌨️ **Keyboard shortcuts**, and **settings shared** across all RLSBB domains and open tabs
 
 ---
@@ -31,7 +33,8 @@ Built for people who want to find releases faster without fighting the default l
 
 ### 🔎 Search & Scanning
 - **Live filtering:** typing in the search box filters the releases already on the page straight away.
-- **Search button / Enter:** scans **every page** of the current listing. Pages load in parallel (3 at a time by default, adjustable from 1 to 6) and are added in order. Duplicates are skipped, and the scan stops at the last page.
+- **Search button / Enter:** scans the pages of the current listing. Pages load in parallel (3 at a time by default, adjustable from 1 to 6) and are added in order. Duplicates are skipped, and the scan stops at the last page.
+- **Safety cap:** RLSBB's home and category listings run to tens of thousands of pages (the home page alone has over 100,000), so a scan stops after **100 pages**. Change it in **Settings → Page scanning**.
 - **Progress bar and status** show how many pages and releases have been scanned. **Stop** ends a scan at any time.
 - **Scan limit:** optionally cap how many pages a scan covers.
 
@@ -52,14 +55,17 @@ Matching ignores case and accents.
 - **Minimum IMDb rating**
 - **Min / max size** in GB
 - **Release group**, with a count beside each group that updates with your other filters
-- **Sort:** site order, highest rated, largest first, smallest first, title A–Z
+- **Sort:** site order, name A–Z, name Z–A, highest rated, newest year, largest first, smallest first
 - A **live count** in the header ("12 of 240") and a friendly **empty state** with a one-click **Clear filters**
 
 ### 🔖 Filter Presets
 Open **Presets** at the end of the filter row, give your current filters a name and press **Save**. Each preset shows a short summary (for example `HDR · 2160p · Largest first`). Click one to apply it, or delete it, with **Undo** for both if you change your mind. Presets are shared between all RLSBB domains and stay in step across open tabs.
 
+### 🧰 Release Tools
+Every release gets an **IMDb** button (the post's own IMDb page, or an IMDb search when it has none) and a **Trailer** button that searches YouTube. Turn them off in **Settings → Behaviour**.
+
 ### 📥 Download Links
-Download links in each post (**RAPiDGATOR**, **NiTROFLARE**, **UPLOADY** and **Torrent** by default) become accent pills with a download symbol on the left.
+Download links in each post (**RAPiDGATOR**, **NiTROFLARE**, **UPLOADY** and **Torrent** by default) become accent pills with a download symbol on the left, ringed in the host's colour.
 - **Click the symbol** to copy the download link to your clipboard. It turns into a green check and a notification confirms the copy. Keyboard users can press <kbd>Enter</kbd> on it.
 - **Click the name** to open the link as normal.
 - Only real download links inside a release post are highlighted. Provider names in plain text or sentences, post titles, tags, comments and sidebars are ignored, and so are links like `Torrent Search`. Labels such as `RAPiDGATOR Backup` still count.
@@ -68,12 +74,16 @@ Download links in each post (**RAPiDGATOR**, **NiTROFLARE**, **UPLOADY** and **T
 ### 🧭 Go To Menu
 A quick-jump menu in the top right takes you to **Home**, **Movies** or **TV Shows**, with the page you're on marked *You're here*. The entries are real links, so middle-click opens them in a new tab.
 
+### 📌 Sticky Bar
+As you scroll, the bar stays pinned to the top of the screen and trims itself down to the filters and search box. Turn it off in **Settings → Behaviour**.
+
 ### 🪄 Minimise to a Floating Logo
 The ⌃ button (or clicking the bar's logo) hides the bar and leaves a small floating square in the top right: the logo with a little expand arrow. **Drag it anywhere** on the screen (arrow keys work too) and it remembers the spot. The site's own pagination comes back while minimised, and a dot on the logo shows when filters are hiding releases. Click the logo to bring the bar back.
 
 ### 🔔 Notifications
 Toasts at the top of the page keep you posted:
 - **Search complete**: pages scanned, releases found and matches (with **Try again** if any pages failed)
+- **Safety cap reached**: with a shortcut to **Settings**
 - **Search stopped**: how far it got, with **Search again**
 - **Search failed**: with **Try again**
 - **Filters cleared**: with **Undo**
@@ -85,8 +95,8 @@ Open settings with the ⚙️ cog in the top right, from your userscript manager
 | Section | Options |
 | --- | --- |
 | **Appearance** | Theme (Auto / Dark / Light) · Accent colour (8 presets or custom) · Animations · Glow effects · Compact layout |
-| **Behaviour** | Remember filters · Open releases in a new tab · Show the tip banner · Hide unrated releases · Hide releases with no size |
-| **Page scanning** | Pages to scan (0 = every page) · Parallel requests (1–6) |
+| **Behaviour** | Remember filters (and choose which ones) · Sticky bar · Release tools · Open releases in a new tab · Show the tip banner · Hide unrated releases · Hide releases with no size |
+| **Page scanning** | Pages to scan (0 = every page) · Safety cap (default 100) · Parallel requests (1–6) |
 | **Highlighting** | Highlight download links on / off · Edit the list of providers |
 | **Reset** | Restore all defaults |
 
