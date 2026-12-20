@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.2.2
+// @version      2.2.3
 // @description  Fast filtering, live search, parallel page scanning, sorting, filter presets, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.2.2';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.2.3';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -225,6 +225,7 @@
         items: [],
         itemsDirty: true,
         nativePagerHTML: '',
+        lastPage: 0,         // the listing's last page, when the pager doesn't show it and a lookup found it
         baseUrl: '',
         run: null,           // active page scan: { controller, promise, loaded, total }
         seen: new Set(),
@@ -778,6 +779,70 @@
         return !!doc.querySelector('a.next, a.nextpostslink, a[rel="next"], .nav-previous a');
     }
 
+    function currentPageIn(doc) {
+        const cur = doc.querySelector(':is(.wp-pagenavi, .pagination, .nav-links, .paging-navigation) :is(.current, [aria-current="page"])');
+        return parseInt(((cur?.textContent || '').match(/\d[\d,]*/)?.[0] || '').replace(/,/g, ''), 10) || 1;
+    }
+
+    // RLSBB's pager shows the real total. When it doesn't (only a "next" link), a lookup finds the last page,
+    // kept for the browser session (new releases add pages over time).
+    const LAST_TTL = 30 * 60 * 1000;
+    const lastKey = () => `fsp-last:${state.baseUrl || baseListingUrl()}`;
+    function rememberedLastPage() {
+        if (state.lastPage) return state.lastPage;
+        try {
+            const v = JSON.parse(sessionStorage.getItem(lastKey()) || 'null');
+            if (v && Date.now() - v.at < LAST_TTL && v.page >= 1) return (state.lastPage = v.page);
+        } catch (_) { /* storage blocked */ }
+        return 0;
+    }
+    function rememberLastPage(n) {
+        state.lastPage = n;
+        try { sessionStorage.setItem(lastKey(), JSON.stringify({ page: n, at: Date.now() })); } catch (_) { /* storage blocked */ }
+    }
+
+    // Probe for the last page: double past the last page known to exist, then halve the gap.
+    // Out-of-range pages come back empty (or as a redirect), which counts as "doesn't exist".
+    async function findLastPage(signal, from) {
+        const has = async n => {
+            const doc = await fetchDoc(pageUrl(n), signal, n);
+            return !!doc && extractItems(doc).length > 0;
+        };
+        let lo = Math.max(1, from);
+        let hi = lo + 1;
+        const limit = 10000000;
+        while (hi < limit && await has(hi)) { lo = hi; hi *= 2; }
+        if (hi >= limit) return lo;
+        while (hi - lo > 1) {
+            const mid = Math.floor((lo + hi) / 2);
+            if (await has(mid)) lo = mid; else hi = mid;
+        }
+        return lo;
+    }
+
+    let lastLookup = null;
+    async function goToLastPage(from) {
+        if (lastLookup) return;
+        const btns = document.querySelectorAll('.fsp-pages [data-fsp-last]');
+        const setBusy = on => btns.forEach(b => { b.classList.toggle('fsp-busy', on); b.setAttribute('aria-busy', String(on)); });
+        lastLookup = new AbortController();
+        setBusy(true);
+        showToast('Finding the last page…', { tone: 'info', duration: 15000 });
+        try {
+            const n = await findLastPage(lastLookup.signal, from);
+            rememberLastPage(n);
+            location.href = pageUrl(n);
+        } catch (e) {
+            if (e?.name !== 'AbortError') {
+                console.error(`${SCRIPT_NAME}: finding the last page failed`, e);
+                showToast("Couldn't find the last page. Check your connection and try again.", { tone: 'error' });
+            }
+        } finally {
+            lastLookup = null;
+            setBusy(false);
+        }
+    }
+
     function renderPagination() {
         const host = $('f-custom-pagination');
         if (!host) return;
@@ -787,6 +852,11 @@
         tpl.innerHTML = state.nativePagerHTML;
         const source = tpl.content.firstElementChild;
         if (!source) return;
+        const current = currentPageIn(tpl.content);
+        const found = extractMaxPages(tpl.content);
+        const shownTotal = found > 1 || !hasNextLink(tpl.content) ? found : 0;
+        let last = shownTotal || rememberedLastPage();
+        if (!shownTotal && last && current >= last && hasNextLink(tpl.content)) { last = 0; state.lastPage = 0; } // stale
         const wrap = document.createElement('nav');
         wrap.className = 'fsp-pages';
         wrap.setAttribute('aria-label', 'Pages');
@@ -803,8 +873,21 @@
             for (const hidden of copy.querySelectorAll('.screen-reader-text, .meta-nav')) hidden.remove();
             return (copy.textContent || '').trim();
         };
+        const edge = (href, label, title, off) => {
+            const el = document.createElement(href ? 'a' : 'span');
+            if (href) el.href = href;
+            el.textContent = label;
+            el.title = title;
+            el.setAttribute('aria-label', title);
+            el.className = off ? 'fsp-edge fsp-off' : 'fsp-edge';
+            wrap.append(el);
+            return el;
+        };
+        edge(current > 1 ? pageUrl(1) : '', 'First', 'First page', current <= 1);
         for (const node of source.querySelectorAll('a, span')) {
             if (insideButton(node) || (node.tagName === 'SPAN' && node.querySelector('a'))) continue;
+            // The permanent First and Last buttons cover the site's own (WP-PageNavi's "« First" / "Last »").
+            if (node.matches('.first, .last') || /^(«\s*)?first$|^last(\s*»)?$/i.test(visibleText(node))) continue;
             const raw = visibleText(node) || (node.matches('.next, .nextpostslink, .prev, .previouspostslink') ? (node.textContent || '').trim() || '»' : '');
             if (!raw) continue;
             const isLink = node.tagName === 'A';
@@ -821,6 +904,13 @@
             if (isCurrent) { el.className = 'fsp-current'; el.setAttribute('aria-current', 'page'); }
             else if (!isLink) el.className = 'fsp-gap';
             wrap.append(el);
+        }
+        if (last ? current >= last : !hasNextLink(tpl.content)) edge('', 'Last', 'Last page', true);
+        else if (last) edge(pageUrl(last), 'Last', `Last page (${last.toLocaleString()})`, false);
+        else {
+            const el = edge('#', 'Last', 'Last page', false);
+            el.dataset.fspLast = '';
+            el.addEventListener('click', e => { e.preventDefault(); goToLastPage(Math.max(current, found)); });
         }
         if (wrap.children.length) host.append(wrap);
     }
@@ -975,6 +1065,7 @@
                 let endPage = known ? Math.min(found, settings.scanCap) : settings.scanCap;
                 run.capped = !known || found > settings.scanCap;
                 run.siteTotal = known ? found : 0;
+                run.endFound = false;
                 if (settings.maxPages > 0 && settings.maxPages < endPage) { endPage = settings.maxPages; run.capped = false; }
                 run.total = endPage;
 
@@ -995,7 +1086,7 @@
                         const nodes = done.get(nextToAppend);
                         done.delete(nextToAppend);
                         // An empty page, or one with nothing new (a redirect to page 1), is the end.
-                        if (!nodes || !nodes.length || !appendItems(nodes)) { endPage = nextToAppend - 1; run.capped = false; break; }
+                        if (!nodes || !nodes.length || !appendItems(nodes)) { endPage = nextToAppend - 1; run.capped = false; run.endFound = true; break; }
                         nextToAppend++;
                         run.loaded++;
                         changed = true;
@@ -1018,13 +1109,14 @@
                         }
                         // Nothing exists past a missing or empty page: stop handing out later pages now
                         // rather than when the in-order flush reaches it.
-                        if (!nodes.length && p <= endPage) { endPage = p - 1; run.capped = false; }
+                        if (!nodes.length && p <= endPage) { endPage = p - 1; run.capped = false; run.endFound = true; }
                         done.set(p, nodes);
                         flush();
                     }
                 };
                 const workers = Math.max(0, Math.min(settings.concurrency, endPage - 1));
                 await Promise.all(Array.from({ length: workers }, worker));
+                if (!signal.aborted && run.endFound && !run.failed && !run.siteTotal) { rememberLastPage(run.loaded); renderPagination(); }
                 if (signal.aborted) outcome = 'stopped';
                 else if (run.capped && run.loaded >= run.total) outcome = 'capped';
             } catch (e) {
@@ -1492,6 +1584,8 @@ html.fsp-anim #${BAR_ID} #f-progress-bar {
 #${BAR_ID} .fsp-pages a:hover { border-color: var(--fsp-a-edge); color: var(--fsp-a-text); transform: translateY(-1px); }
 #${BAR_ID} .fsp-pages .fsp-current { color: #fff; background: linear-gradient(180deg, var(--fsp-a-hi), var(--fsp-a)); border: 1px solid transparent; text-shadow: 0 1px 1px rgba(0,0,0,.35); }
 #${BAR_ID} .fsp-pages .fsp-gap { color: var(--fsp-muted); min-width: 20px; padding: 0 2px; }
+#${BAR_ID} .fsp-pages .fsp-off { color: var(--fsp-muted); border: 1px solid var(--fsp-edge); opacity: .5; cursor: default; }
+#${BAR_ID} .fsp-pages .fsp-busy { cursor: progress; opacity: .7; pointer-events: none; }
 
 /* compact */
 html.fsp-compact #${BAR_ID} { padding: 10px 12px 12px; border-radius: 14px; }
@@ -1572,6 +1666,21 @@ html.fsp-active:not(.fsp-bar-collapsed) :is(${PAGER_SEL}):not(#${BAR_ID} *) { di
 .fsp-toast .fsp-toast-x:hover { color: var(--fsp-text); }
 
 /* floating minimised logo */
+/* back to top (bottom right, near the end of the page) */
+.fsp-totop {
+    position: fixed; right: 20px; bottom: 20px; z-index: 2147483644; width: 46px; height: 46px; padding: 0; margin: 0;
+    display: grid; place-items: center; border-radius: 14px; cursor: pointer; color: var(--fsp-a-text);
+    border: 1px solid color-mix(in srgb, var(--fsp-a) 35%, var(--fsp-edge)); background: var(--fsp-bg);
+    box-shadow: 0 10px 28px rgba(0,0,0,.35), 0 0 0 4px color-mix(in srgb, var(--fsp-a) 10%, transparent);
+    opacity: 0; visibility: hidden; transform: translateY(12px); transition: opacity .2s ease, transform .2s ease, visibility 0s linear .2s;
+}
+.fsp-totop.fsp-show { opacity: 1; visibility: visible; transform: none; transition: opacity .2s ease, transform .2s ease, visibility 0s; }
+.fsp-totop:hover { transform: translateY(-2px); border-color: var(--fsp-a-edge); }
+.fsp-totop:focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 2px; }
+.fsp-totop svg { width: 22px; height: 22px; }
+/* RLSBB's theme turns every hovered or focused button cyan: keep ours */
+button.fsp-totop, button.fsp-totop:hover, button.fsp-totop:focus, button.fsp-totop:active { background: var(--fsp-bg); color: var(--fsp-a-text); }
+button.fsp-totop:focus:not(:focus-visible) { outline: none; }
 .fsp-fab {
     position: fixed; right: auto; left: auto; top: 16px; z-index: 2147483645; width: 56px; height: 56px; padding: 0; margin: 0;
     display: grid; place-items: center; border-radius: 16px; cursor: grab; touch-action: none; user-select: none;
@@ -2037,6 +2146,34 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         $('fsp-logo')?.focus({ preventScroll: true });
     }
 
+    // Back to top: bottom right, shown once the end of the page is in reach.
+    function buildToTop() {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'fsp-totop fsp-ui';
+        btn.title = 'Back to top';
+        btn.setAttribute('aria-label', 'Back to top');
+        btn.innerHTML = ICON.collapse;
+        btn.addEventListener('click', () => {
+            scrollTo({ top: 0, behavior: settings.animations && !reducedMotion.matches ? 'smooth' : 'auto' });
+            $('fsp-logo')?.focus({ preventScroll: true });
+        });
+        document.body.append(btn);
+        let queued = false;
+        const update = () => {
+            queued = false;
+            const toEnd = document.documentElement.scrollHeight - (scrollY + innerHeight);
+            const show = scrollY > innerHeight && toEnd < Math.max(innerHeight * 1.5, 900);
+            btn.classList.toggle('fsp-show', show);
+            btn.tabIndex = show ? 0 : -1;
+        };
+        const soon = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+        addEventListener('scroll', soon, { passive: true });
+        addEventListener('resize', soon, { passive: true });
+        update();
+    }
+
+    // While the sticky bar is pinned to the top it drops the tip, tips and pagination (until the end of the releases).
     function watchSticky(bar) {
         const sentinel = document.createElement('div');
         sentinel.className = 'fsp-sentinel fsp-ui';
@@ -2067,9 +2204,15 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
             void bar.offsetHeight;
             if (prev) html.setProperty('overflow-anchor', prev); else html.removeProperty('overflow-anchor');
         };
+        // At the end of the releases the bar grows back to full size, so its pager is there without scrolling up.
+        // Two thresholds, so the bar doesn't flicker at the edge.
+        let atEnd = false;
         const check = () => {
             queued = false;
-            const stuck = settings.sticky && !settings.collapsed && sentinel.getBoundingClientRect().top < top - 1;
+            const left = (state.grid?.getBoundingClientRect().bottom ?? Infinity) - innerHeight;
+            const toDocEnd = document.documentElement.scrollHeight - (scrollY + innerHeight);
+            atEnd = atEnd ? (left < 400 || toDocEnd < 300) : (left < 150 || toDocEnd < 80);
+            const stuck = settings.sticky && !settings.collapsed && !atEnd && sentinel.getBoundingClientRect().top < top - 1;
             if (stuck !== bar.classList.contains('fsp-stuck')) setStuck(stuck);
         };
         state.checkSticky = () => { measure(); check(); };
@@ -2089,6 +2232,7 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         state.bar = bar;
         state.grid.before(bar);
         watchSticky(bar);
+        buildToTop();
         // In the posts column, so it lines up with the releases rather than the full-width bar.
         items[0].before(buildEmptyState());
         buildFab();
