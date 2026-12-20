@@ -37,7 +37,7 @@ Built for people who want to find releases faster without fighting the default l
 - **Safety cap:** RLSBB's home and category listings run to tens of thousands of pages (the home page alone has over 100,000), so a scan stops after **100 pages**. Change it in **Settings → Page scanning**.
 - **Pages to scan:** optionally scan only the first few pages instead (**Settings → Page scanning**).
 - **Progress bar and status** show how many pages and releases have been scanned. **Stop** ends a scan at any time.
-- **Custom pagination:** the site's page numbers are replaced with cleaner buttons that match the bar, with permanent **First** and **Last** buttons, and when the sticky bar has shrunk while scrolling it grows back to full size in the last 5% of the scroll through the releases, so the page buttons are there without scrolling up, with a **Top** button at the right end of them. (If the bar isn't on screen, for example with the sticky bar turned off, a back to top button appears in the bottom right corner instead.)
+- **Custom pagination:** the site's page numbers are replaced with cleaner buttons that match the bar, with permanent **First** and **Last** buttons, and when the sticky bar has shrunk while scrolling it grows back to full size in the last 5% of the scroll through the releases, so the page buttons are there without scrolling up, and a **Top** button sits right after **Last**, always there, to jump back to the top of the page. (If the bar isn't on screen, for example with the sticky bar turned off, a back to top button appears in the bottom right corner instead.)
 
 ### 🔤 Smart Search
 Click **Search tips** under the search box for a quick reminder of everything below.
