@@ -2,7 +2,7 @@
 
 [![RLSBB-Search-Plus.png](https://i.postimg.cc/zX4PfX68/RLSBB-Search-Plus.png)](https://postimg.cc/BXcCYsJV)
 
-A userscript that upgrades RLSBB with instant filtering, fast parallel page scanning, smart search, sorting and a modern light / dark interface.
+A userscript that upgrades RLSBB with instant filtering, fast parallel page scanning, smart search, sorting, filter presets, quick release tools and a modern light / dark interface.
 
 Built for people who want to find releases faster without fighting the default layout.
 
@@ -14,7 +14,7 @@ Built for people who want to find releases faster without fighting the default l
 
 ## Highlights ✨
 
-- ⚡ **Fast parallel scanning**: **Search** loads every page of a listing several at a time, in order, with duplicates removed
+- ⚡ **Fast parallel scanning**: **Search** loads the pages of a listing several at a time, in order, with duplicates removed
 - 🔎 **Instant live filtering**: type and the loaded releases filter immediately, even with hundreds of results
 - 🎛️ **Filters**: Dolby Vision, HDR, resolution, minimum rating, size range and release group
 - ↕️ **Sorting**: name A–Z / Z–A, highest rated, newest year, largest or smallest
@@ -24,7 +24,7 @@ Built for people who want to find releases faster without fighting the default l
 - 📌 **Sticky bar** that stays on screen while you scroll
 - ⚙️ **Settings panel**, a 🧭 **Go to** menu, and a bar that **minimises to a floating, draggable logo**
 - 🔔 **Notifications** when a search finishes, stops or fails, with handy actions like **Undo** and **Try again**
-- 📥 **Download link pills** in each host's colour for RAPiDGATOR, NiTROFLARE, UPLOADY and Torrent (or your own list), with a **one-click copy-link** button
+- 📥 **Download link pills** in each host's colour for RAPiDGATOR, NiTROFLARE, UPLOADY and Torrent (or your own list), with a **one-click copy** circle at the end
 - ⌨️ **Keyboard shortcuts**, and **settings shared** across all RLSBB domains and open tabs
 
 ---
@@ -35,8 +35,9 @@ Built for people who want to find releases faster without fighting the default l
 - **Live filtering:** typing in the search box filters the releases already on the page straight away.
 - **Search button / Enter:** scans the pages of the current listing. Pages load in parallel (3 at a time by default, adjustable from 1 to 6) and are added in order. Duplicates are skipped, and the scan stops at the last page.
 - **Safety cap:** RLSBB's home and category listings run to tens of thousands of pages (the home page alone has over 100,000), so a scan stops after **100 pages**. Change it in **Settings → Page scanning**.
+- **Pages to scan:** optionally scan only the first few pages instead (**Settings → Page scanning**).
 - **Progress bar and status** show how many pages and releases have been scanned. **Stop** ends a scan at any time.
-- **Scan limit:** optionally cap how many pages a scan covers.
+- **Custom pagination:** the site's page numbers are replaced with cleaner buttons that match the bar.
 
 ### 🔤 Smart Search
 Click **Search tips** under the search box for a quick reminder of everything below.
@@ -87,6 +88,8 @@ Toasts at the top of the page keep you posted:
 - **Search stopped**: how far it got, with **Search again**
 - **Search failed**: with **Try again**
 - **Filters cleared**: with **Undo**
+- **Preset applied / deleted**: with **Undo**
+- **Link copied**: which host's link went to your clipboard
 - **Tip hidden**: with a shortcut to **Settings** and **Undo**
 
 ### ⚙️ Settings
@@ -112,14 +115,15 @@ A short tip explains the recommended workflow. Close it with the × and a notice
 | Key | Action |
 | --- | --- |
 | <kbd>/</kbd> | Jump to the search box |
-| <kbd>Enter</kbd> | Scan every page of the listing |
+| <kbd>Enter</kbd> | Scan the pages of the listing |
 | <kbd>Esc</kbd> | Clear the search box, or close a panel / menu |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> | Open or close settings |
+| Arrow keys | Move the floating logo (hold <kbd>Shift</kbd> for bigger steps) |
 
 ### 🚀 Performance
 - Each release is read once and cached, so filtering never makes the browser re-lay-out the page.
 - Cover images on scanned pages load lazily, so dozens of pages don't download every image at once.
-- Saving filters and rebuilding the group list only happen when something actually changed.
+- Search, filters and saving are debounced, and saving filters or rebuilding the group list only happens when something actually changed.
 
 ---
 
@@ -159,6 +163,8 @@ Works in current versions of Chrome, Edge, Brave, Opera, Firefox (121+) and Libr
 | `GM_registerMenuCommand` | Adds **Settings** and **Support** to your userscript manager's menu |
 | `GM_addValueChangeListener` | Keeps settings and presets in step across open tabs |
 
+Everything is stored locally by your userscript manager. Nothing is uploaded or shared.
+
 Upgrading from v1? Your saved filters carry over automatically.
 
 ## Usage 📌
@@ -166,9 +172,10 @@ Upgrading from v1? Your saved filters carry over automatically.
 1. Search on the main site first, or open a category with **Go to**.
 2. Type in the search box to filter the loaded releases instantly.
 3. Narrow down with DV / HDR, resolution, rating, size or group, and pick a sort order. Save combinations you use often as a **preset**.
-4. Press **Search** (or <kbd>Enter</kbd>) to scan every page of the listing. Press **Stop** to end early.
-5. Press **Clear** to reset all filters.
-6. Click ⚙️ for settings, ❤️ to support development, or ⌃ to minimise the bar to a floating logo you can drag anywhere.
+4. Press **Search** (or <kbd>Enter</kbd>) to scan the pages of the listing. Press **Stop** to end early.
+5. Use **IMDb** and **Trailer** on any release, and click a download pill's circle to copy its link.
+6. Press **Clear** to reset all filters.
+7. Click ⚙️ for settings, ❤️ to support development, or ⌃ to minimise the bar to a floating logo you can drag anywhere.
 
 ---
 
