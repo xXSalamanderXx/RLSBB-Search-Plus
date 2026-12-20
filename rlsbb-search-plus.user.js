@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.0.2
+// @version      2.0.3
 // @description  Fast filtering, live search, parallel page scanning, sorting, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.2';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.3';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -1325,7 +1325,7 @@ html.fsp-active:not(.fsp-bar-collapsed) :is(${PAGER_SEL}):not(#${BAR_ID} *) { di
 
 /* floating minimised logo */
 .fsp-fab {
-    position: fixed; left: 16px; top: 16px; z-index: 2147483645; width: 56px; height: 56px; padding: 0; margin: 0;
+    position: fixed; right: auto; left: auto; top: 16px; z-index: 2147483645; width: 56px; height: 56px; padding: 0; margin: 0;
     display: grid; place-items: center; border-radius: 16px; cursor: grab; touch-action: none; user-select: none;
     border: 1px solid color-mix(in srgb, var(--fsp-a) 35%, var(--fsp-edge)); background: var(--fsp-bg);
     box-shadow: 0 10px 28px rgba(0,0,0,.35), 0 0 0 4px color-mix(in srgb, var(--fsp-a) 10%, transparent);
@@ -1695,7 +1695,8 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
     // The position we set, not the measured box (hover lifts it a couple of pixels).
     function fabXY() {
         const fab = $('fsp-fab');
-        return { x: parseFloat(fab?.style.left) || 16, y: parseFloat(fab?.style.top) || 16 };
+        const r = fab?.getBoundingClientRect();
+        return { x: parseFloat(fab?.style.left) || r?.left || 16, y: parseFloat(fab?.style.top) || r?.top || 16 };
     }
 
     function saveFabPos() {
@@ -1714,7 +1715,9 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
     }
 
     function positionFab() {
-        const pos = settings.fabPos || { x: 16, y: 16 };
+        // Default: top right, clear of the site's own dark-mode toggle in the top left.
+        const fab = $('fsp-fab');
+        const pos = settings.fabPos || { x: innerWidth - (fab?.offsetWidth || 56) - 16, y: 16 };
         placeFab(pos.x, pos.y);
     }
 
@@ -1746,7 +1749,8 @@ html.fsp-anim .fsp-empty { animation: fsp-rise .25s ease-out both; }
         const bar = buildBar();
         state.bar = bar;
         state.grid.before(bar);
-        bar.after(buildEmptyState());
+        // In the posts column, so it lines up with the releases rather than the full-width bar.
+        items[0].before(buildEmptyState());
         buildFab();
         $('fsp-empty-clear').addEventListener('click', () => clearFilters());
         document.documentElement.classList.add('fsp-active');
@@ -1957,7 +1961,7 @@ kbd {
 
     <div class="card">
         <div class="label">Behaviour</div>
-        ${sw('rememberFilters', 'Remember filters', 'Restore your filters on the next visit, on every mirror')}
+        ${sw('rememberFilters', 'Remember filters', 'Restore your filters on your next visit, on any RLSBB domain')}
         ${sw('newTab', 'Open releases in a new tab', 'Keeps your scanned results when you open a release')}
         ${sw('showTip', 'Show the tip banner')}
         ${sw('hideUnrated', 'Hide unrated releases', 'When a minimum rating is set')}
@@ -1993,7 +1997,7 @@ kbd {
 
     <div class="foot">
         <button type="button" class="ghost danger" data-action="reset">${ICON.reset}Reset to defaults</button>
-        <span class="saved">Shared by every RLSBB mirror</span>
+        <span class="saved">Settings are shared between all RLSBB domains</span>
     </div>
     <p class="open-source">This is an Open Source project. Inspect the code here: <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
     <div class="toast" id="toast" role="status" hidden></div>

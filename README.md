@@ -22,7 +22,7 @@ Built for people who want to find releases faster without fighting the default l
 - ⚙️ **Settings panel**, a 🧭 **Go to** menu, and a bar that **minimises to a floating, draggable logo**
 - 🔔 **Notifications** when a search finishes, stops or fails, with handy actions like **Undo** and **Try again**
 - 📥 **Download link pills** for RAPiDGATOR, NiTROFLARE, UPLOADY and Torrent (or your own list), with a **one-click copy-link** button
-- ⌨️ **Keyboard shortcuts**, and **settings shared** across every RLSBB mirror and open tab
+- ⌨️ **Keyboard shortcuts**, and **settings shared** across all RLSBB domains and open tabs
 
 ---
 
@@ -65,7 +65,7 @@ Download links in each post (**RAPiDGATOR**, **NiTROFLARE**, **UPLOADY** and **T
 A quick-jump menu in the top right takes you to **Home**, **Movies** or **TV Shows**, with the page you're on marked *You're here*. The entries are real links, so middle-click opens them in a new tab.
 
 ### 🪄 Minimise to a Floating Logo
-The ⌃ button (or clicking the bar's logo) hides the bar and leaves a small floating square in the top left: the logo with a little expand arrow. **Drag it anywhere** on the screen (arrow keys work too) and it remembers the spot. The site's own pagination comes back while minimised, and a dot on the logo shows when filters are hiding releases. Click the logo to bring the bar back.
+The ⌃ button (or clicking the bar's logo) hides the bar and leaves a small floating square in the top right: the logo with a little expand arrow. **Drag it anywhere** on the screen (arrow keys work too) and it remembers the spot. The site's own pagination comes back while minimised, and a dot on the logo shows when filters are hiding releases. Click the logo to bring the bar back.
 
 ### 🔔 Notifications
 Toasts at the top of the page keep you posted:
@@ -86,7 +86,7 @@ Open settings with the ⚙️ cog in the top right, from your userscript manager
 | **Highlighting** | Highlight download links on / off · Edit the list of providers |
 | **Reset** | Restore all defaults |
 
-Settings are shared by every RLSBB mirror and stay in step across open tabs. Your system's reduced-motion setting is respected.
+Settings are shared between all RLSBB domains and stay in step across open tabs. Your system's reduced-motion setting is respected.
 
 ### ❤️ Support Panel
 The heart next to the cog opens the support panel, with Buy Me a Coffee, Star on GitHub and Report an Issue buttons.
@@ -141,7 +141,7 @@ Works in current versions of Chrome, Edge, Brave, Opera, Firefox (121+) and Libr
 ### Permissions
 | Permission | Why |
 | --- | --- |
-| `GM_getValue` / `GM_setValue` | Save your settings and filters (shared across mirrors) |
+| `GM_getValue` / `GM_setValue` | Save your settings and filters (shared between all RLSBB domains) |
 | `GM_registerMenuCommand` | Adds **Settings** and **Support** to your userscript manager's menu |
 | `GM_addValueChangeListener` | Keeps settings in step across open tabs |
 
