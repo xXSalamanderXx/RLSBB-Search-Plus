@@ -1,6 +1,6 @@
 # RLSBB Search+ 🔎🟧
 
-[![RLSBB_Search+.png](https://i.postimg.cc/2y6c0xvP/RLSBB_Search+.png)](https://postimg.cc/ygMydcLP)
+[![RLSBB-Search-Plus.png](https://i.postimg.cc/zX4PfX68/RLSBB-Search-Plus.png)](https://postimg.cc/BXcCYsJV)
 
 A userscript that upgrades RLSBB with instant filtering, fast parallel page scanning, smart search, sorting and a modern light / dark interface.
 
