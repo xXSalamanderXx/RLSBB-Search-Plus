@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RLSBB Search+
 // @namespace    https://rlsbb.ru/
-// @version      2.2.1
+// @version      2.2.2
 // @description  Fast filtering, live search, parallel page scanning, sorting, filter presets, keyword highlighting, category switching and a modern light/dark UI for RLSBB
 // @author       xXSalamanderXx
 // @license      MIT
@@ -40,7 +40,7 @@
 
     // ---------- constants ----------
     const SCRIPT_NAME = 'RLSBB Search+';
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.2.1';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.2.2';
     const REPO_URL = 'https://github.com/xXSalamanderXx/RLSBB-Search-Plus';
     const SUPPORT_URL = 'https://buymeacoffee.com/SinZZzz';
     const BAR_ID = 'rlsbb-search-plus-bar';
@@ -490,7 +490,7 @@
                 icon.title = DL_TIP;
                 icon.setAttribute('aria-label', DL_TIP);
                 icon.innerHTML = ICON.download;
-                a.prepend(icon);
+                a.append(icon);
             }
         }
         m.hlSig = state.hlSig;
@@ -1524,17 +1524,17 @@ html.fsp-anim.fsp-glow .fsp-item:not(.fsp-hidden):hover { transform: translateY(
 .fsp-item.fsp-match { outline: 1px solid var(--fsp-a-edge); outline-offset: 0; }
 html.fsp-anim .fsp-item.fsp-new { animation: fsp-rise .35s ease-out both; }
 .fsp-kw {
-    display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline; padding: 0 7px 0 3px; margin: 0 1px; border-radius: 999px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; padding: 3px 4px 3px 13px; margin: 2px; border-radius: 999px; font-weight: 700;
     background: var(--fsp-a-soft); color: var(--fsp-a-text) !important; text-decoration: none !important;
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--fsp-a) 30%, transparent) inset;
 }
 .fsp-kw a, a.fsp-kw { color: var(--fsp-a-text) !important; text-decoration: none !important; }
 .fsp-dl {
-    display: inline-grid; place-items: center; width: 1.35em; height: 1.35em; border-radius: 50%; flex: none; cursor: copy;
+    display: inline-grid; place-items: center; width: 1.7em; height: 1.7em; border-radius: 50%; flex: none; cursor: copy;
     color: #fff; background: var(--fsp-a); box-shadow: 0 1px 3px color-mix(in srgb, var(--fsp-a) 45%, transparent);
     transition: transform .12s ease, filter .12s ease, background .15s ease;
 }
-.fsp-dl svg { width: .82em; height: .82em; display: block; }
+.fsp-dl svg { width: 1em; height: 1em; display: block; }
 .fsp-dl:hover { transform: scale(1.14); filter: brightness(1.1); }
 .fsp-dl:active { transform: scale(.92); }
 .fsp-dl:focus-visible { outline: 2px solid var(--fsp-a); outline-offset: 2px; }

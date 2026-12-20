@@ -65,7 +65,7 @@ Open **Presets** at the end of the filter row, give your current filters a name 
 Every release gets an **IMDb** button (the post's own IMDb page, or an IMDb search when it has none) and a **Trailer** button that searches YouTube. Turn them off in **Settings → Behaviour**.
 
 ### 📥 Download Links
-Download links in each post (**RAPiDGATOR**, **NiTROFLARE**, **UPLOADY** and **Torrent** by default) become accent pills with a download symbol on the left, ringed in the host's colour.
+Download links in each post (**RAPiDGATOR**, **NiTROFLARE**, **UPLOADY** and **Torrent** by default) become accent pills with a download symbol at the end, ringed in the host's colour.
 - **Click the symbol** to copy the download link to your clipboard. It turns into a green check and a notification confirms the copy. Keyboard users can press <kbd>Enter</kbd> on it.
 - **Click the name** to open the link as normal.
 - Only real download links inside a release post are highlighted. Provider names in plain text or sentences, post titles, tags, comments and sidebars are ignored, and so are links like `Torrent Search`. Labels such as `RAPiDGATOR Backup` still count.
